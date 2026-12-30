@@ -1,0 +1,1904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>区域交通位置图制作系统</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", "Inter", system-ui, -apple-system, sans-serif;
+      background-color: #e2e8f0;
+      color: #1e293b;
+      overflow: hidden;
+      user-select: none;
+    }
+    input, textarea, select { user-select: text; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .leaflet-container { background: #f8fafc; font-family: "Microsoft YaHei", sans-serif; }
+    .leaflet-control-attribution { display: none !important; }
+    #map-sheet {
+      background: #ffffff;
+      box-shadow: 0 12px 36px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+    }
+    body.pure-preview #top-toolbar,
+    body.pure-preview #left-panel,
+    body.pure-preview #panel-toggle-btn,
+    body.pure-preview .leaflet-control-zoom { display: none !important; }
+    body.pure-preview #workspace-area { background: #ffffff !important; padding: 0 !important; }
+    body.pure-preview #map-sheet { box-shadow: none !important; }
+    #exit-preview-btn { display: none; }
+    body.pure-preview #exit-preview-btn { display: flex; }
+    @media print {
+      @page { margin: 8mm; size: auto; }
+      body { background: #ffffff !important; overflow: visible !important; }
+      #top-toolbar, #left-panel, #panel-toggle-btn, #exit-preview-btn,
+      #toast-container, #modal-backdrop, .leaflet-control-zoom, #draw-hint-banner { display: none !important; }
+      #main-layout { display: block !important; height: auto !important; }
+      #workspace-area {
+        background: #ffffff !important; padding: 0 !important; display: flex !important;
+        justify-content: center !important; align-items: center !important; width: 100% !important; height: auto !important; overflow: visible !important;
+      }
+      #map-sheet { box-shadow: none !important; margin: 0 auto !important; page-break-inside: avoid; }
+    }
+    .tool-btn.active { background-color: #2563eb; color: #ffffff; border-color: #1d4ed8; }
+    .tab-btn.active { color: #2563eb; border-bottom: 2px solid #2563eb; background-color: #eff6ff; }
+    .cursor-crosshair-map { cursor: crosshair !important; }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col">
+
+  <!-- 顶部工具栏 -->
+  <header id="top-toolbar" class="h-12 bg-slate-900 text-slate-100 flex items-center justify-between px-3 border-b border-slate-700 shrink-0 z-30 shadow-sm">
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="w-7 h-7 rounded bg-blue-600 flex items-center justify-center text-white shadow">
+          <i class="fa-solid fa-map-location-dot text-sm"></i>
+        </div>
+        <span class="font-bold text-sm tracking-wide hidden sm:inline">区域交通位置图制作系统</span>
+      </div>
+      <div class="h-5 w-px bg-slate-700 hidden md:block"></div>
+      <div class="flex items-center gap-1.5">
+        <span class="text-xs text-slate-400 hidden lg:inline">底图:</span>
+        <select id="quick-basemap" class="bg-slate-800 text-slate-100 text-xs rounded px-2 py-1 border border-slate-600 focus:outline-none focus:border-blue-500 max-w-[165px]"></select>
+      </div>
+      <div class="flex items-center gap-1.5 hidden xl:flex">
+        <span class="text-xs text-slate-400">图幅:</span>
+        <select id="aspect-preset" class="bg-slate-800 text-slate-100 text-xs rounded px-2 py-1 border border-slate-600 focus:outline-none focus:border-blue-500">
+          <option value="4:3">4 : 3 (标准报告)</option>
+          <option value="16:10">16 : 10 (宽幅)</option>
+          <option value="3:2">3 : 2 (经典)</option>
+          <option value="1:1">1 : 1 (方形)</option>
+          <option value="custom">自定义尺寸</option>
+        </select>
+        <div id="custom-size-inputs" class="hidden items-center gap-1 text-xs">
+          <input id="custom-w" type="number" value="900" min="400" max="1600" class="w-14 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-xs" />
+          <span>×</span>
+          <input id="custom-h" type="number" value="650" min="300" max="1200" class="w-14 bg-slate-800 border border-slate-600 rounded px-1 py-0.5 text-center text-xs" />
+        </div>
+      </div>
+    </div>
+
+    <div id="cursor-coord-bar" class="hidden lg:flex items-center gap-3 bg-slate-800/90 border border-slate-700 rounded px-3 py-1 text-[11px] font-mono text-slate-200">
+      <span title="WGS84 / CGCS2000 地理经纬度"><i class="fa-solid fa-crosshairs text-blue-400 mr-1"></i><span id="live-lonlat">104.6500°E, 34.0000°N</span></span>
+      <span class="text-slate-600">|</span>
+      <span title="当前投影坐标"><span id="live-proj-label" class="text-emerald-400 mr-1">CGCS2000:</span><span id="live-proj">--</span></span>
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <button id="btn-pure-preview" class="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs flex items-center gap-1.5 transition" title="纯净预览或截图">
+        <i class="fa-solid fa-expand text-slate-300"></i>
+        <span class="hidden sm:inline">纯净预览</span>
+      </button>
+      <button id="btn-print-pdf" class="px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 border border-slate-500 text-xs flex items-center gap-1.5 transition" title="打印或另存PDF">
+        <i class="fa-solid fa-print text-amber-300"></i>
+        <span class="hidden sm:inline">打印/PDF</span>
+      </button>
+      <button id="btn-export-open" class="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center gap-1.5 shadow transition">
+        <i class="fa-solid fa-download"></i>
+        <span>导出高清图</span>
+      </button>
+    </div>
+  </header>
+
+  <button id="exit-preview-btn" class="fixed top-4 right-4 z-50 bg-slate-900/85 hover:bg-slate-900 text-white px-4 py-2 rounded-full shadow-lg text-xs items-center gap-2 backdrop-blur transition">
+    <i class="fa-solid fa-compress"></i> 退出纯净预览 (ESC)
+  </button>
+
+  <!-- 主体布局 -->
+  <div id="main-layout" class="flex-1 flex min-h-0 relative">
+    <!-- 左侧控制面板 -->
+    <aside id="left-panel" class="w-[350px] bg-white border-r border-slate-300 flex flex-col shrink-0 z-20 shadow-md transition-all duration-200">
+      <div class="grid grid-cols-4 border-b border-slate-200 bg-slate-50 text-xs font-medium shrink-0">
+        <button class="tab-btn active py-2.5 flex flex-col items-center gap-1 transition" data-tab="tab-locate">
+          <i class="fa-solid fa-location-crosshairs text-sm"></i><span>定位导入</span>
+        </button>
+        <button class="tab-btn py-2.5 flex flex-col items-center gap-1 text-slate-600 hover:bg-slate-100 transition" data-tab="tab-crs">
+          <i class="fa-solid fa-border-all text-sm"></i><span>坐标图廓</span>
+        </button>
+        <button class="tab-btn py-2.5 flex flex-col items-center gap-1 text-slate-600 hover:bg-slate-100 transition" data-tab="tab-basemap">
+          <i class="fa-solid fa-layer-group text-sm"></i><span>底图叠加</span>
+        </button>
+        <button class="tab-btn py-2.5 flex flex-col items-center gap-1 text-slate-600 hover:bg-slate-100 transition" data-tab="tab-annotate">
+          <i class="fa-solid fa-pen-ruler text-sm"></i><span>标记整饰</span>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+        <!-- TAB 1: 定位与导入 -->
+        <div id="tab-locate" class="tab-content space-y-4">
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-magnifying-glass text-blue-600"></i> 地点搜索 (Nominatim)
+            </h3>
+            <div class="flex gap-1.5">
+              <input id="search-input" type="text" placeholder="输入地名，如：宕昌县、西安市..." class="flex-1 border border-slate-300 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-blue-500 bg-white" />
+              <button id="btn-search" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium shrink-0">搜索</button>
+            </div>
+            <div id="search-status" class="text-[11px] text-slate-500 hidden"></div>
+            <div id="search-results" class="max-h-40 overflow-y-auto divide-y divide-slate-200 bg-white border border-slate-200 rounded hidden"></div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+                <i class="fa-solid fa-compass text-blue-600"></i> 坐标精确定位
+              </h3>
+              <div class="flex rounded overflow-hidden border border-slate-300 text-[11px]">
+                <button id="loc-mode-ll" class="px-2 py-0.5 bg-blue-600 text-white font-medium">经纬度</button>
+                <button id="loc-mode-proj" class="px-2 py-0.5 bg-white text-slate-600 hover:bg-slate-100">投影坐标</button>
+              </div>
+            </div>
+            <div id="loc-panel-ll" class="space-y-2">
+              <div class="flex items-center gap-3 text-[11px]">
+                <label class="flex items-center gap-1 cursor-pointer"><input type="radio" name="ll-fmt" value="dd" checked class="accent-blue-600" /> 十进制度</label>
+                <label class="flex items-center gap-1 cursor-pointer"><input type="radio" name="ll-fmt" value="dms" class="accent-blue-600" /> 度分秒 (DMS)</label>
+              </div>
+              <div id="ll-dd-box" class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">经度 (E)</label>
+                  <input id="in-lon" type="number" step="0.0001" value="104.6500" class="w-full border border-slate-300 rounded px-2 py-1 bg-white font-mono" />
+                </div>
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">纬度 (N)</label>
+                  <input id="in-lat" type="number" step="0.0001" value="34.0000" class="w-full border border-slate-300 rounded px-2 py-1 bg-white font-mono" />
+                </div>
+              </div>
+              <div id="ll-dms-box" class="hidden space-y-1.5">
+                <div class="flex items-center gap-1">
+                  <span class="w-8 text-slate-500">经度</span>
+                  <input id="in-lon-d" type="number" value="104" class="w-14 border border-slate-300 rounded px-1 py-1 bg-white text-center font-mono" />°
+                  <input id="in-lon-m" type="number" value="39" class="w-12 border border-slate-300 rounded px-1 py-1 bg-white text-center font-mono" />′
+                  <input id="in-lon-s" type="number" step="0.1" value="0" class="w-14 border border-slate-300 rounded px-1 py-1 bg-white text-center font-mono" />″
+                </div>
+                <div class="flex items-center gap-1">
+                  <span class="w-8 text-slate-500">纬度</span>
+                  <input id="in-lat-d" type="number" value="34" class="w-14 border border-slate-300 rounded px-1 py-1 bg-white text-center font-mono" />°
+                  <input id="in-lat-m" type="number" value="0" class="w-12 border border-slate-300 rounded px-1 py-1 bg-white text-center font-mono" />′
+                  <input id="in-lat-s" type="number" step="0.1" value="0" class="w-14 border border-slate-300 rounded px-1 py-1 bg-white text-center font-mono" />″
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <button id="btn-go-ll" class="py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded font-medium">仅跳转定位</button>
+                <button id="btn-go-ll-box" class="py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium">定位并加范围框</button>
+              </div>
+            </div>
+            <div id="loc-panel-proj" class="hidden space-y-2">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">投影类型</label>
+                  <select id="in-proj-type" class="w-full border border-slate-300 rounded px-1.5 py-1 bg-white">
+                    <option value="gk3">CGCS2000 3°带</option>
+                    <option value="gk6">CGCS2000 6°带</option>
+                    <option value="utm">UTM (WGS84)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">中央子午线/带号</label>
+                  <input id="in-proj-cm" type="number" value="105" class="w-full border border-slate-300 rounded px-2 py-1 bg-white font-mono" placeholder="如105或35" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">X (北坐标 N, m)</label>
+                  <input id="in-proj-x" type="number" value="3763218" class="w-full border border-slate-300 rounded px-2 py-1 bg-white font-mono" />
+                </div>
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">Y (东坐标 E, m)</label>
+                  <input id="in-proj-y" type="number" value="35467670" class="w-full border border-slate-300 rounded px-2 py-1 bg-white font-mono" />
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-500">注：高斯克吕格 Y 若为 8 位（含带号），将自动识别带号。</p>
+              <button id="btn-go-proj" class="w-full py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium">反算经纬度并定位</button>
+            </div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-hand text-blue-600"></i> 视野与缩放控制
+            </h3>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="text-slate-600">缩放级别:</span>
+                <input id="zoom-input" type="number" min="3" max="20" value="10" class="w-14 border border-slate-300 rounded px-1.5 py-1 bg-white text-center font-mono" />
+              </div>
+              <button id="btn-reset-view" class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-slate-700">
+                <i class="fa-solid fa-rotate-left mr-1"></i>复位默认
+              </button>
+            </div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-file-import text-blue-600"></i> 导入 KML / GeoJSON
+            </h3>
+            <div id="kml-dropzone" class="border-2 border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/50 rounded-lg p-3 text-center cursor-pointer transition">
+              <i class="fa-solid fa-cloud-arrow-up text-xl text-blue-500 mb-1"></i>
+              <div class="text-slate-700 font-medium">点击选择或拖拽 .kml / .geojson</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">支持点、线、多边形，自动缩放适配</div>
+              <input id="kml-file-input" type="file" accept=".kml,.geojson,.json" class="hidden" />
+            </div>
+            <div id="kml-list" class="space-y-1.5"></div>
+          </section>
+        </div>
+
+        <!-- TAB 2: 坐标系与图廓 -->
+        <div id="tab-crs" class="tab-content hidden space-y-4">
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-globe text-blue-600"></i> 坐标系设置
+            </h3>
+            <div>
+              <label class="text-[11px] text-slate-500 block mb-1">图廓标注坐标系</label>
+              <select id="crs-select" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white font-medium">
+                <option value="lonlat">经纬度坐标 (CGCS2000 / WGS84)</option>
+                <option value="gk">高斯克吕格投影 (CGCS2000 横轴墨卡托)</option>
+                <option value="utm">UTM 通用横轴墨卡托 (WGS84)</option>
+                <option value="webmercator">Web 墨卡托投影 (EPSG:3857)</option>
+              </select>
+            </div>
+            <div id="crs-opt-lonlat" class="space-y-2 pt-1 border-t border-slate-200">
+              <label class="text-[11px] text-slate-500 block">经纬度标注格式</label>
+              <select id="ll-display-fmt" class="w-full border border-slate-300 rounded px-2 py-1 bg-white">
+                <option value="dm">度分 (如 104°30′)</option>
+                <option value="dms">度分秒 (如 104°30′00″)</option>
+                <option value="dd">十进制度 (如 104.50°)</option>
+              </select>
+            </div>
+            <div id="crs-opt-gk" class="hidden space-y-2 pt-1 border-t border-slate-200">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">分带方式</label>
+                  <select id="gk-band" class="w-full border border-slate-300 rounded px-2 py-1 bg-white">
+                    <option value="3">3°带</option>
+                    <option value="6">6°带</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="text-[11px] text-slate-500 block mb-0.5">坐标单位</label>
+                  <select id="gk-unit" class="w-full border border-slate-300 rounded px-2 py-1 bg-white">
+                    <option value="m">米 (m)</option>
+                    <option value="km">千米 (km)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="flex items-center justify-between">
+                <label class="flex items-center gap-1.5 cursor-pointer"><input id="gk-auto-cm" type="checkbox" checked class="accent-blue-600" /><span>自动计算中央子午线</span></label>
+                <input id="gk-manual-cm" type="number" value="105" disabled class="w-16 border border-slate-300 rounded px-1.5 py-0.5 bg-slate-100 text-center font-mono" />
+              </div>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input id="gk-with-zone" type="checkbox" checked class="accent-blue-600" /><span>Y坐标含带号 (如 35500000)</span></label>
+              <div id="gk-info-badge" class="text-[11px] bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200">当前：3°带 第35带，中央子午线 105°E</div>
+            </div>
+            <div id="crs-opt-utm" class="hidden space-y-1.5 pt-1 border-t border-slate-200">
+              <div id="utm-info-badge" class="text-[11px] bg-emerald-50 text-emerald-700 px-2 py-1 rounded border border-emerald-200">自动识别带号：48N</div>
+            </div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-table-cells text-blue-600"></i> 坐标网与间距
+            </h3>
+            <div>
+              <label class="text-[11px] text-slate-500 block mb-1">网格显示模式</label>
+              <select id="grid-mode" class="w-full border border-slate-300 rounded px-2 py-1 bg-white">
+                <option value="full">全图经纬网/公里网 (贯穿图面)</option>
+                <option value="ticks">仅图廓短刻度线</option>
+                <option value="corners">仅四角坐标标注</option>
+                <option value="none">关闭网格与标注</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-500 block mb-1">网格间距</label>
+              <select id="grid-spacing" class="w-full border border-slate-300 rounded px-2 py-1 bg-white">
+                <option value="auto">自动适配 (推荐)</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-[11px] text-slate-500 block mb-0.5">网格线颜色</label>
+                <input id="grid-color" type="color" value="#334155" class="w-full h-7 rounded border border-slate-300 cursor-pointer" />
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-500 block mb-0.5">网格透明度: <span id="grid-opacity-val">0.55</span></label>
+                <input id="grid-opacity" type="range" min="0.1" max="1" step="0.05" value="0.55" class="w-full accent-blue-600 mt-1" />
+              </div>
+            </div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-regular fa-square text-blue-600"></i> 双线图廓样式
+            </h3>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-[11px] text-slate-500 block mb-0.5">图廓边距: <span id="neatline-pad-val">36</span>px</label>
+                <input id="neatline-pad" type="range" min="26" max="56" value="36" class="w-full accent-blue-600" />
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-500 block mb-0.5">标注字号: <span id="coord-fontsize-val">11</span>px</label>
+                <input id="coord-fontsize" type="range" min="9" max="15" value="11" class="w-full accent-blue-600" />
+              </div>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-500 block mb-1">图廓及图面字体</label>
+              <select id="map-font-family" class="w-full border border-slate-300 rounded px-2 py-1 bg-white">
+                <option value="SimSun, STSong, serif">宋体</option>
+                <option value="SimHei, STHeiti, sans-serif">黑体</option>
+                <option value="Microsoft YaHei, PingFang SC, sans-serif">微软雅黑</option>
+              </select>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 3: 底图叠加、透明度与自定义图源 -->
+        <div id="tab-basemap" class="tab-content hidden space-y-4">
+          <!-- 图层叠加栈 -->
+          <section class="bg-blue-50/70 border border-blue-200 rounded-lg p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-blue-900 flex items-center gap-1.5">
+                <i class="fa-solid fa-layer-group text-blue-600"></i> 图层叠加与透明度
+              </h3>
+              <button id="btn-add-overlay" class="px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px]">
+                <i class="fa-solid fa-plus mr-0.5"></i>叠加一层
+              </button>
+            </div>
+            <p class="text-[10px] text-blue-800 leading-relaxed">
+              自下而上叠加渲染，支持<b>经纬度投影(EPSG:4326)</b>与<b>墨卡托(WGS84/GCJ-02)</b>自动实时重投影对齐。
+            </p>
+            <div id="layer-stack-list" class="space-y-2"></div>
+          </section>
+
+          <!-- 快捷切换主底图 -->
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-map text-blue-600"></i> 快速切换主底图
+            </h3>
+            <div id="basemap-cards" class="grid grid-cols-2 gap-1.5"></div>
+          </section>
+
+          <!-- 图层密钥 -->
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <h3 class="font-bold text-slate-800 text-xs">图层密钥（保存在本机浏览器）</h3>
+            <div>
+              <label class="text-[11px] text-slate-500 block mb-0.5">天地图 tk</label>
+              <div class="flex gap-1">
+                <input id="tdt-tk-input" type="text" placeholder="天地图浏览器端 tk" class="flex-1 min-w-0 border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+                <button id="btn-apply-tdt" class="px-2 py-1 bg-slate-700 text-white rounded text-[11px]">应用</button>
+              </div>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-500 block mb-0.5">CARTO API Key</label>
+              <div class="flex gap-1">
+                <input id="carto-key-input" type="text" placeholder="浅色简约底图需要" class="flex-1 min-w-0 border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+                <button id="btn-apply-carto" class="px-2 py-1 bg-slate-700 text-white rounded text-[11px]">应用</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 自定义图源 -->
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <h3 class="font-bold text-slate-800 text-xs">自定义地图（兼容奥维参数）</h3>
+            <p class="text-[10px] text-slate-500 leading-relaxed">
+              请在奥维“自定义地图管理”中复制主机名、端口、URL 与投影类型填入下方；也可导入/导出 JSON 或 XML 配置。
+            </p>
+            <input id="src-name" type="text" placeholder="地图名称（如 1:20W全国地质图）" class="w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+            <div class="grid grid-cols-3 gap-1.5">
+              <input id="src-host" type="text" placeholder="主机名（如 igss.cgs.gov.cn）" class="col-span-2 w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+              <input id="src-port" type="text" placeholder="端口" class="w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+            </div>
+            <input id="src-parts" type="text" placeholder="主机编号，如 0-3 或 a-c（无则留空）" class="w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+            <textarea id="src-url" rows="2" placeholder="URL，如 /path?x={$x}&y={$y}&z={$z}" class="w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs font-mono"></textarea>
+            <div class="grid grid-cols-2 gap-1.5 text-[11px] text-slate-500">
+              <label>投影类型（与奥维一致）
+                <select id="src-proj-mode" class="w-full border border-slate-300 rounded px-1.5 py-1 bg-white text-xs text-slate-800">
+                  <option value="mercator_wgs84">墨卡托全球 (WGS84)</option>
+                  <option value="mercator_gcj02">墨卡托中国 (GCJ-02)</option>
+                  <option value="lonlat_wgs84">经纬度投影 (EPSG:4326)</option>
+                </select>
+              </label>
+              <div class="grid grid-cols-2 gap-1">
+                <label>最大级别<input id="src-max" type="number" min="1" max="22" value="18" class="w-full border border-slate-300 rounded px-1.5 py-1 bg-white text-xs" /></label>
+                <label>图片大小<select id="src-size" class="w-full border border-slate-300 rounded px-1 py-1 bg-white text-xs"><option value="256">256</option><option value="512">512</option></select></label>
+              </div>
+            </div>
+            <label class="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+              <input id="src-proxy" type="checkbox" class="accent-blue-600" />
+              <span>通过 Cloudflare 同源代理加载（<code>/api/tile?url=...</code>，解决跨域与高清导出）</span>
+            </label>
+            <button id="btn-src-save" class="w-full py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium">保存自定义图源</button>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button id="btn-src-import" class="py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-[11px]">导入配置 (xml/json)</button>
+              <button id="btn-src-export" class="py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded text-[11px]">导出我的图源</button>
+              <input id="src-file" type="file" accept=".xml,.json" class="hidden" />
+            </div>
+            <div id="src-list" class="space-y-1"></div>
+          </section>
+
+          <!-- 纠偏与滤镜 -->
+          <section class="bg-amber-50/70 border border-amber-200 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-amber-900 flex items-center gap-1.5">
+                <i class="fa-solid fa-arrows-to-dot text-amber-600"></i> 火星坐标自动纠偏
+              </h3>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input id="gcj-correction-toggle" type="checkbox" checked class="sr-only peer" />
+                <div class="w-9 h-5 bg-slate-300 peer-checked:bg-blue-600 rounded-full peer after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-full"></div>
+              </label>
+            </div>
+            <p class="text-[11px] text-amber-800 leading-relaxed">
+              开启后，不同坐标系图层（如 WGS84 地质图 + GCJ-02 高德路网）以及 KML、经纬网和标记会自动纠偏对齐。
+            </p>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+                <i class="fa-solid fa-sliders text-blue-600"></i> 底图视觉微调
+              </h3>
+              <div class="flex gap-1">
+                <button id="btn-fade-map" class="px-2 py-0.5 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded text-[11px]">一键淡化</button>
+                <button id="btn-reset-filter" class="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded text-[11px]">重置</button>
+              </div>
+            </div>
+            <div class="space-y-1.5">
+              <div><div class="flex justify-between text-[11px] text-slate-600"><span>亮度</span><span id="f-bright-val">100%</span></div><input id="f-bright" type="range" min="60" max="140" value="100" class="w-full accent-blue-600" /></div>
+              <div><div class="flex justify-between text-[11px] text-slate-600"><span>对比度</span><span id="f-contrast-val">100%</span></div><input id="f-contrast" type="range" min="60" max="140" value="100" class="w-full accent-blue-600" /></div>
+              <div><div class="flex justify-between text-[11px] text-slate-600"><span>饱和度</span><span id="f-sat-val">100%</span></div><input id="f-sat" type="range" min="0" max="160" value="100" class="w-full accent-blue-600" /></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 4: 标记与整饰 -->
+        <div id="tab-annotate" class="tab-content hidden space-y-4">
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-pen-to-square text-blue-600"></i> 交互式添加标记
+            </h3>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button class="tool-btn active py-1.5 px-1 border border-slate-300 bg-white rounded flex flex-col items-center gap-0.5 text-[11px]" data-tool="pan"><i class="fa-solid fa-arrow-pointer"></i><span>浏览/选择</span></button>
+              <button class="tool-btn py-1.5 px-1 border border-slate-300 bg-white rounded flex flex-col items-center gap-0.5 text-[11px]" data-tool="workbox"><i class="fa-regular fa-square"></i><span>范围框</span></button>
+              <button class="tool-btn py-1.5 px-1 border border-slate-300 bg-white rounded flex flex-col items-center gap-0.5 text-[11px]" data-tool="point"><i class="fa-solid fa-star text-red-500"></i><span>点标记</span></button>
+              <button class="tool-btn py-1.5 px-1 border border-slate-300 bg-white rounded flex flex-col items-center gap-0.5 text-[11px]" data-tool="polygon"><i class="fa-solid fa-draw-polygon text-rose-600"></i><span>范围多边形</span></button>
+              <button class="tool-btn py-1.5 px-1 border border-slate-300 bg-white rounded flex flex-col items-center gap-0.5 text-[11px]" data-tool="polyline"><i class="fa-solid fa-route text-blue-600"></i><span>路线</span></button>
+              <button class="tool-btn py-1.5 px-1 border border-slate-300 bg-white rounded flex flex-col items-center gap-0.5 text-[11px]" data-tool="text"><i class="fa-solid fa-font text-slate-700"></i><span>自由文字</span></button>
+            </div>
+            <div id="tool-tip" class="text-[11px] text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-1 hidden"></div>
+          </section>
+
+          <section id="feature-editor" class="hidden bg-blue-50/70 border border-blue-200 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-blue-900 text-xs">编辑选中要素</h3>
+              <button id="btn-close-editor" class="text-slate-400 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="feature-editor-body" class="space-y-2"></div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+                <i class="fa-solid fa-list-ul text-blue-600"></i> 图面要素列表 (<span id="feature-count">0</span>)
+              </h3>
+              <button id="btn-clear-features" class="text-[11px] text-red-600 hover:underline">清空全部</button>
+            </div>
+            <div id="feature-list" class="max-h-40 overflow-y-auto space-y-1.5"></div>
+          </section>
+
+          <section class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-3">
+            <h3 class="font-bold text-slate-800 flex items-center gap-1.5">
+              <i class="fa-solid fa-compass-drafting text-blue-600"></i> 制图整饰要素
+            </h3>
+            <div class="space-y-1.5 pb-2 border-b border-slate-200">
+              <div class="flex items-center justify-between">
+                <label class="font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer"><input id="el-title-on" type="checkbox" checked class="accent-blue-600" /> 图名 / 图号</label>
+                <select id="el-title-pos" class="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-[11px]"><option value="bottom">底部居中</option><option value="top">顶部居中</option></select>
+              </div>
+              <input id="el-title-text" type="text" value="图 1-1  项目区交通位置图" class="w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs" />
+              <div class="flex items-center gap-2 text-[11px]"><span class="text-slate-500">字号:</span><input id="el-title-size" type="range" min="14" max="26" value="18" class="flex-1 accent-blue-600" /><span id="el-title-size-val">18</span>px</div>
+            </div>
+            <div class="space-y-1.5 pb-2 border-b border-slate-200">
+              <div class="flex items-center justify-between">
+                <label class="font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer"><input id="el-north-on" type="checkbox" checked class="accent-blue-600" /> 指北针</label>
+                <select id="el-north-pos" class="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-[11px]"><option value="tr">右上角</option><option value="tl">左上角</option><option value="br">右下角</option><option value="bl">左下角</option></select>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <select id="el-north-style" class="border border-slate-300 rounded px-1.5 py-1 bg-white text-[11px]"><option value="classic">经典双色尖头</option><option value="simple">简洁 N 箭头</option><option value="compass">罗盘式</option></select>
+                <div class="flex items-center gap-1 text-[11px]"><span class="text-slate-500">大小</span><input id="el-north-size" type="range" min="28" max="64" value="44" class="w-full accent-blue-600" /></div>
+              </div>
+            </div>
+            <div class="space-y-1.5 pb-2 border-b border-slate-200">
+              <div class="flex items-center justify-between">
+                <label class="font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer"><input id="el-scale-on" type="checkbox" checked class="accent-blue-600" /> 比例尺 (实时计算)</label>
+                <select id="el-scale-pos" class="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-[11px]"><option value="br">右下角</option><option value="bl">左下角</option><option value="tr">右上角</option><option value="tl">左上角</option></select>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <select id="el-scale-style" class="border border-slate-300 rounded px-1.5 py-1 bg-white text-[11px] flex-1"><option value="bar">经典黑白分段式</option><option value="line">简洁折线式</option></select>
+                <label class="flex items-center gap-1 text-[11px] cursor-pointer"><input id="el-scale-ratio" type="checkbox" checked class="accent-blue-600" /> 数字比例</label>
+              </div>
+              <label class="flex items-center gap-1 text-[11px] text-slate-500">数字比例按成图宽度 <input id="el-print-width" type="number" min="50" max="1200" value="160" class="w-14 border border-slate-300 rounded px-1 py-0.5 bg-white text-center" /> mm 计算</label>
+            </div>
+            <label class="flex items-center gap-1.5 pb-2 border-b border-slate-200 font-medium text-slate-700 cursor-pointer"><input id="el-attr-on" type="checkbox" checked class="accent-blue-600" /> 底图来源注记</label>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <label class="font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer"><input id="el-legend-on" type="checkbox" class="accent-blue-600" /> 图例框 (自动汇总)</label>
+                <select id="el-legend-pos" class="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-[11px]"><option value="bl">左下角</option><option value="br">右下角</option><option value="tl">左上角</option><option value="tr">右上角</option></select>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </aside>
+
+    <button id="panel-toggle-btn" class="absolute left-[350px] top-1/2 -translate-y-1/2 z-30 w-5 h-12 bg-white hover:bg-slate-100 border border-l-0 border-slate-300 rounded-r-md shadow flex items-center justify-center text-slate-500 transition-all duration-200" title="折叠/展开控制面板">
+      <i class="fa-solid fa-chevron-left text-[10px]"></i>
+    </button>
+
+    <!-- 右侧主制图画布区 -->
+    <main id="workspace-area" class="flex-1 bg-slate-200/90 overflow-auto flex items-center justify-center p-4 sm:p-6 relative">
+      <div id="draw-hint-banner" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-blue-600 text-white text-xs px-4 py-1.5 rounded-full shadow-lg flex items-center gap-2">
+        <i class="fa-solid fa-circle-info"></i>
+        <span id="draw-hint-text"></span>
+        <button id="btn-cancel-draw" class="ml-2 bg-white/20 hover:bg-white/30 px-2 py-0.5 rounded text-[11px]">退出(ESC)</button>
+      </div>
+      <div id="map-sheet" class="relative flex flex-col items-center justify-between p-3 bg-white shrink-0">
+        <div id="sheet-title-top" class="hidden w-full text-center font-bold text-slate-900 pb-2 tracking-wider"></div>
+        <div id="frame-container" class="relative w-full flex-1 min-h-0">
+          <div id="leaflet-map" class="absolute z-10 overflow-hidden bg-slate-100"></div>
+          <svg id="carto-svg" class="absolute inset-0 w-full h-full z-20 pointer-events-none"></svg>
+        </div>
+        <div id="sheet-title-bottom" class="w-full text-center font-bold text-slate-900 pt-2 tracking-wider">图 1-1  项目区交通位置图</div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 导出高清图片模态框 -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden">
+      <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+        <span class="font-bold text-sm flex items-center gap-2"><i class="fa-solid fa-image text-blue-400"></i> 导出高清交通位置图</span>
+        <button id="modal-close" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-slate-600 block mb-1 font-medium">图片格式</label>
+            <select id="export-format" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"><option value="png">PNG 无损高清 (推荐)</option><option value="jpeg">JPG 高质量压缩</option></select>
+          </div>
+          <div>
+            <label class="text-slate-600 block mb-1 font-medium">输出分辨率</label>
+            <select id="export-scale" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"><option value="2">2x 图廓与文字更清晰</option><option value="1">1x 标准分辨率</option></select>
+          </div>
+        </div>
+        <div>
+          <label class="text-slate-600 block mb-1 font-medium">文件名</label>
+          <input id="export-filename" type="text" value="项目区交通位置图" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
+        </div>
+        <div id="export-cors-warn" class="hidden bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-amber-900 space-y-2">
+          <div class="font-bold flex items-center gap-1.5"><i class="fa-solid fa-triangle-exclamation text-amber-600"></i> 当前图层存在浏览器跨域限制</div>
+          <p class="text-[11px] leading-relaxed">
+            可改用打印/PDF、纯净预览截图，或部署至 Cloudflare Pages 后为自定义图源勾选 <b>Cloudflare 同源代理</b>。
+          </p>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button id="btn-export-print-fallback" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-[11px] font-medium">直接打印 / 另存PDF</button>
+            <button id="btn-export-pure-fallback" class="px-2.5 py-1 bg-slate-700 hover:bg-slate-800 text-white rounded text-[11px]">进入纯净模式截图</button>
+          </div>
+        </div>
+        <div id="export-progress" class="hidden text-blue-600 font-medium flex items-center gap-2">
+          <i class="fa-solid fa-spinner fa-spin"></i> 正在离屏合成高清图幅与多层瓦片...
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button id="btn-export-cancel" class="px-3 py-1.5 border border-slate-300 rounded hover:bg-slate-100 text-slate-700">取消</button>
+          <button id="btn-export-confirm" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium flex items-center gap-1.5">
+            <i class="fa-solid fa-download"></i> 立即生成并下载
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    /*************************************************************************
+     * 一、大地测量与坐标转换模块 (GeoMath)
+     *************************************************************************/
+    const GeoMath = (() => {
+      const PI = Math.PI, DEG2RAD = PI / 180, RAD2DEG = 180 / PI;
+      const A = 6378137.0, F = 1 / 298.257222101;
+      const E2 = 2 * F - F * F, E4 = E2 * E2, E6 = E4 * E2, EP2 = E2 / (1 - E2);
+
+      function meridianArc(latRad) {
+        const c0 = 1 - E2 / 4 - (3 * E4) / 64 - (5 * E6) / 256;
+        const c2 = (3 * E2) / 8 + (3 * E4) / 32 + (45 * E6) / 1024;
+        const c4 = (15 * E4) / 256 + (45 * E6) / 1024;
+        const c6 = (35 * E6) / 3072;
+        return A * (c0 * latRad - c2 * Math.sin(2 * latRad) + c4 * Math.sin(4 * latRad) - c6 * Math.sin(6 * latRad));
+      }
+      function tmForward(lonDeg, latDeg, cmDeg, k0 = 1.0, fe = 500000, fn = 0) {
+        const phi = latDeg * DEG2RAD, lam = (lonDeg - cmDeg) * DEG2RAD;
+        const sinP = Math.sin(phi), cosP = Math.cos(phi), tanP = Math.tan(phi);
+        const N = A / Math.sqrt(1 - E2 * sinP * sinP), T = tanP * tanP, C = EP2 * cosP * cosP;
+        const Av = cosP * lam, M = meridianArc(phi);
+        const A2 = Av * Av, A3 = A2 * Av, A4 = A2 * A2, A5 = A4 * Av, A6 = A4 * A2;
+        const easting = fe + k0 * N * (Av + ((1 - T + C) * A3) / 6 + ((5 - 18 * T + T * T + 72 * C - 58 * EP2) * A5) / 120);
+        const northing = fn + k0 * (M + N * tanP * (A2 / 2 + ((5 - T + 9 * C + 4 * C * C) * A4) / 24 + ((61 - 58 * T + T * T + 600 * C - 330 * EP2) * A6) / 720));
+        return { x: northing, y: easting };
+      }
+      function tmInverse(northing, easting, cmDeg, k0 = 1.0, fe = 500000, fn = 0) {
+        const x = easting - fe, y = northing - fn, M = y / k0;
+        const mu = M / (A * (1 - E2 / 4 - (3 * E4) / 64 - (5 * E6) / 256));
+        const e1 = (1 - Math.sqrt(1 - E2)) / (1 + Math.sqrt(1 - E2));
+        const e12 = e1 * e1, e13 = e12 * e1, e14 = e12 * e12;
+        const phi1 = mu + ((3 * e1) / 2 - (27 * e13) / 32) * Math.sin(2 * mu) + ((21 * e12) / 16 - (55 * e14) / 32) * Math.sin(4 * mu) + ((151 * e13) / 96) * Math.sin(6 * mu) + ((1097 * e14) / 512) * Math.sin(8 * mu);
+        const sinP1 = Math.sin(phi1), cosP1 = Math.cos(phi1), tanP1 = Math.tan(phi1);
+        const N1 = A / Math.sqrt(1 - E2 * sinP1 * sinP1), T1 = tanP1 * tanP1, C1 = EP2 * cosP1 * cosP1;
+        const R1 = (A * (1 - E2)) / Math.pow(1 - E2 * sinP1 * sinP1, 1.5);
+        const D = x / (N1 * k0), D2 = D * D, D3 = D2 * D, D4 = D2 * D2, D5 = D4 * D, D6 = D4 * D2;
+        const latRad = phi1 - ((N1 * tanP1) / R1) * (D2 / 2 - ((5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * EP2) * D4) / 24 + ((61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * EP2 - 3 * C1 * C1) * D6) / 720);
+        const lonRad = (D - ((1 + 2 * T1 + C1) * D3) / 6 + ((5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * EP2 + 24 * T1 * T1) * D5) / 120) / cosP1;
+        return { lon: cmDeg + lonRad * RAD2DEG, lat: latRad * RAD2DEG };
+      }
+      function getGKZoneInfo(lonDeg, bandWidth = 3) {
+        if (bandWidth === 3) { const z = Math.floor((lonDeg + 1.5) / 3); return { zone: z, cm: z * 3 }; }
+        const z = Math.floor(lonDeg / 6) + 1; return { zone: z, cm: z * 6 - 3 };
+      }
+      function lonLatToGK(lon, lat, bw = 3, mCM = null, withZone = true) {
+        const info = getGKZoneInfo(lon, bw);
+        const cm = mCM !== null ? mCM : info.cm;
+        const zone = mCM !== null ? (bw === 3 ? Math.round(cm / 3) : Math.round((cm + 3) / 6)) : info.zone;
+        const res = tmForward(lon, lat, cm, 1.0, 500000, 0);
+        return { x: res.x, y: withZone ? zone * 1000000 + res.y : res.y, zone, cm };
+      }
+      function gkToLonLat(xN, yE, bw = 3, cmOrZone = null) {
+        let yC = yE, zone = null;
+        if (yE > 1000000) { zone = Math.floor(yE / 1000000); yC = yE - zone * 1000000; }
+        let cm = 105;
+        if (cmOrZone !== null && !isNaN(cmOrZone)) cm = cmOrZone <= 60 ? (bw === 3 ? cmOrZone * 3 : cmOrZone * 6 - 3) : cmOrZone;
+        else if (zone !== null) cm = bw === 3 ? zone * 3 : zone * 6 - 3;
+        return tmInverse(xN, yC, cm, 1.0, 500000, 0);
+      }
+      function lonLatToUTM(lon, lat, forceZone = null) {
+        const zone = forceZone || Math.floor((lon + 180) / 6) + 1;
+        const cm = (zone - 1) * 6 - 180 + 3, isSouth = lat < 0;
+        const res = tmForward(lon, lat, cm, 0.9996, 500000, isSouth ? 10000000 : 0);
+        return { x: res.x, y: res.y, zone, hemi: isSouth ? 'S' : 'N', cm };
+      }
+      function utmToLonLat(n, e, zone, isSouth = false) {
+        return tmInverse(n, e, (zone - 1) * 6 - 180 + 3, 0.9996, 500000, isSouth ? 10000000 : 0);
+      }
+      function lonLatToWebMercator(lon, lat) {
+        const x = lon * 20037508.34 / 180;
+        let y = Math.log(Math.tan((90 + lat) * PI / 360)) / (PI / 180);
+        return { x: y * 20037508.34 / 180, y: x };
+      }
+      function outOfChina(lon, lat) { return lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271; }
+      function tLat(x, y) {
+        let r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+        r += ((20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2) / 3;
+        r += ((20 * Math.sin(y * PI) + 40 * Math.sin((y / 3) * PI)) * 2) / 3;
+        r += ((160 * Math.sin((y / 12) * PI) + 320 * Math.sin((y * PI) / 30)) * 2) / 3;
+        return r;
+      }
+      function tLon(x, y) {
+        let r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+        r += ((20 * Math.sin(6 * x * PI) + 20 * Math.sin(2 * x * PI)) * 2) / 3;
+        r += ((20 * Math.sin(x * PI) + 40 * Math.sin((x / 3) * PI)) * 2) / 3;
+        r += ((150 * Math.sin((x / 12) * PI) + 300 * Math.sin((x / 30) * PI)) * 2) / 3;
+        return r;
+      }
+      function wgs84ToGcj02(lon, lat) {
+        if (outOfChina(lon, lat)) return { lon, lat };
+        const a = 6378245.0, ee = 0.00669342162296594323;
+        let dLat = tLat(lon - 105, lat - 35), dLon = tLon(lon - 105, lat - 35);
+        const radLat = (lat / 180) * PI, magic = 1 - ee * Math.sin(radLat) * Math.sin(radLat), sqrtM = Math.sqrt(magic);
+        dLat = (dLat * 180) / (((a * (1 - ee)) / (magic * sqrtM)) * PI);
+        dLon = (dLon * 180) / ((a / sqrtM) * Math.cos(radLat) * PI);
+        return { lon: lon + dLon, lat: lat + dLat };
+      }
+      function gcj02ToWgs84(lon, lat) {
+        if (outOfChina(lon, lat)) return { lon, lat };
+        let wLon = lon, wLat = lat;
+        for (let i = 0; i < 5; i++) { const g = wgs84ToGcj02(wLon, wLat); wLon -= (g.lon - lon); wLat -= (g.lat - lat); }
+        return { lon: wLon, lat: wLat };
+      }
+      function formatLonLat(val, isLon, fmt = 'dm') {
+        const av = Math.abs(val);
+        if (fmt === 'dd') return av.toFixed(2) + '°';
+        const d = Math.floor(av + 1e-9), mf = (av - d) * 60;
+        if (fmt === 'dm') {
+          let m = Math.round(mf), dd = d; if (m === 60) { dd++; m = 0; }
+          return `${dd}°${String(m).padStart(2, '0')}′`;
+        }
+        let m = Math.floor(mf + 1e-9), s = Math.round((mf - m) * 60), dd = d;
+        if (s === 60) { m++; s = 0; } if (m === 60) { dd++; m = 0; }
+        return `${dd}°${String(m).padStart(2, '0')}′${String(s).padStart(2, '0')}″`;
+      }
+      return { lonLatToGK, gkToLonLat, getGKZoneInfo, lonLatToUTM, utmToLonLat, lonLatToWebMercator, wgs84ToGcj02, gcj02ToWgs84, formatLonLat };
+    })();
+
+    /*************************************************************************
+     * 二、底图与叠加层配置 + 实时重投影/纠偏瓦片引擎
+     *************************************************************************/
+    const gd = (url) => ({ url, parts: '1234', maxZoom: 18 });
+    const gg = (q) => ({ url: `https://mt{s}.google.com/vt/lyrs=${q}&x={x}&y={y}&z={z}`, parts: '0123', maxZoom: 20 });
+    const tdt = (layer) => ({
+      url: `https://t{s}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={tk}`,
+      parts: '01234567', maxZoom: 18
+    });
+    const esriImg = { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', maxZoom: 18 };
+    const gaodeSat = gd('https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}');
+    const gaodeLabels = gd('https://webst0{s}.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}');
+
+    const BASEMAPS = {
+      gaode_vec: { name: '高德矢量', tag: '路网', crs: 'GCJ02', proj: 'mercator', attr: '© 高德地图',
+        layers: [gd('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}')] },
+      gaode_hyb: { name: '高德卫星+路网', tag: '混合', crs: 'GCJ02', proj: 'mercator', attr: '© 高德地图', layers: [gaodeSat, gaodeLabels] },
+      gaode_sat: { name: '高德卫星', tag: '影像', crs: 'GCJ02', proj: 'mercator', attr: '© 高德地图', layers: [gaodeSat] },
+      gaode_lbl: { name: '高德路网注记 (透明)', tag: '叠加', crs: 'GCJ02', proj: 'mercator', attr: '© 高德地图', layers: [gaodeLabels] },
+      google_vec: { name: '谷歌矢量', tag: '路网', crs: 'GCJ02', proj: 'mercator', attr: '© Google', layers: [gg('m&hl=zh-CN&gl=cn')] },
+      google_hyb: { name: '谷歌卫星+路网', tag: '混合', crs: 'GCJ02', proj: 'mercator', attr: '© Google', layers: [gg('y&hl=zh-CN&gl=cn')] },
+      google_sat: { name: '谷歌卫星', tag: '影像', crs: 'WGS84', proj: 'mercator', attr: '© Google', layers: [gg('s')] },
+      google_ter: { name: '谷歌地形', tag: '地形', crs: 'GCJ02', proj: 'mercator', attr: '© Google', layers: [gg('p&hl=zh-CN&gl=cn')] },
+      tianditu_vec: { name: '天地图矢量', tag: '需tk', crs: 'WGS84', proj: 'mercator', needs: 'tdt', attr: '© 天地图', layers: [tdt('vec'), tdt('cva')] },
+      tianditu_img: { name: '天地图影像', tag: '需tk', crs: 'WGS84', proj: 'mercator', needs: 'tdt', attr: '© 天地图', layers: [tdt('img'), tdt('cia')] },
+      tianditu_cva: { name: '天地图矢量注记 (透明)', tag: '叠加', crs: 'WGS84', proj: 'mercator', needs: 'tdt', attr: '© 天地图', layers: [tdt('cva')] },
+      tianditu_cia: { name: '天地图影像注记 (透明)', tag: '叠加', crs: 'WGS84', proj: 'mercator', needs: 'tdt', attr: '© 天地图', layers: [tdt('cia')] },
+      esri_sat: { name: 'Esri 卫星', tag: '影像', crs: 'WGS84', proj: 'mercator', attr: '© Esri, Maxar', layers: [esriImg] },
+      carto_light: { name: 'Carto 浅色简约', tag: '需key', crs: 'WGS84', proj: 'mercator', needs: 'carto', attr: '© OSM © CARTO',
+        layers: [{ url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key={carto}', parts: 'abcd', maxZoom: 19 }] },
+      opentopo: { name: 'OpenTopo 地形', tag: '地形', crs: 'WGS84', proj: 'mercator', attr: '© OSM © OpenTopoMap',
+        layers: [{ url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', parts: 'abc', maxZoom: 17 }] }
+    };
+
+    const PLACEHOLDER = /\{\s*\$?\s*([!\-]?)\s*(serverpart|quadkey|s|q|x|y|z|r)\s*(?:([+\-*\/])\s*(\d+))?\s*\}/gi;
+
+    function buildTileUrl(template, parts, x, y, z, tileSize, useProxy) {
+      const is512 = tileSize === 512;
+      const raw = template.replace(PLACEHOLDER, (m, inv, key, op, num) => {
+        key = key.toLowerCase();
+        if (key === 's' || key === 'serverpart') return parts.length ? parts[Math.abs(x + y) % parts.length] : '';
+        if (key === 'r') return L.Browser.retina ? '@2x' : '';
+        if (key === 'q' || key === 'quadkey') {
+          let q = ''; for (let i = z; i > 0; i--) q += ((x >> (i - 1)) & 1) + 2 * ((y >> (i - 1)) & 1); return q;
+        }
+        let v = key === 'x' ? x : key === 'y' ? y : z;
+        if (key === 'y' && inv) v = Math.pow(2, z) - 1 - v;
+        if (op && !(is512 && ((op === '/' && num === '2') || (key === 'z' && op === '-' && num === '1')))) {
+          const n = Number(num);
+          v = op === '+' ? v + n : op === '-' ? v - n : op === '*' ? v * n : Math.floor(v / n);
+        }
+        return v;
+      });
+      return useProxy ? `/api/tile?url=${encodeURIComponent(raw)}` : raw;
+    }
+
+    // 标准同坐标系墨卡托瓦片层（高性能）
+    const TemplateTileLayer = L.TileLayer.extend({
+      getTileUrl(c) {
+        const o = this.options;
+        return buildTileUrl(o.template, o.parts, c.x, c.y, this._getZoomForUrl(), o.tileSize, o.useProxy);
+      }
+    });
+
+    // 实时重投影 & 跨坐标系纠偏瓦片层（支持 EPSG:4326 经纬度投影 + WGS84/GCJ02 互转叠加）
+    const ReprojectTileLayer = L.GridLayer.extend({
+      initialize(options) {
+        L.GridLayer.prototype.initialize.call(this, options);
+        this._tainted = false;
+      },
+      createTile(coords, done) {
+        const tile = document.createElement('canvas');
+        const size = this.getTileSize();
+        tile.width = size.x;
+        tile.height = size.y;
+        const ctx = tile.getContext('2d');
+        const o = this.options;
+
+        const cz = coords.z;
+        const n = Math.pow(2, cz);
+        const dispLonW = (coords.x / n) * 360 - 180;
+        const dispLonE = ((coords.x + 1) / n) * 360 - 180;
+        const mercYToLat = (ty) => Math.atan(Math.sinh(Math.PI * (1 - 2 * ty / n))) * 180 / Math.PI;
+        const dispLatN = mercYToLat(coords.y);
+        const dispLatS = mercYToLat(coords.y + 1);
+
+        // 计算显示坐标系 -> 图层目标坐标系的偏移量
+        const midLon = (dispLonW + dispLonE) / 2;
+        const midLat = (dispLatN + dispLatS) / 2;
+        let dLon = 0, dLat = 0;
+        if (o.dispCrs !== o.layerCrs) {
+          const t = (o.dispCrs === 'GCJ02' && o.layerCrs === 'WGS84')
+            ? GeoMath.gcj02ToWgs84(midLon, midLat)
+            : GeoMath.wgs84ToGcj02(midLon, midLat);
+          dLon = t.lon - midLon;
+          dLat = t.lat - midLat;
+        }
+
+        const tLonW = dispLonW + dLon, tLonE = dispLonE + dLon;
+        const tLatN = dispLatN + dLat, tLatS = dispLatS + dLat;
+        const maxNative = o.maxNativeZoom || 18;
+        const sz = Math.max(1, Math.min(cz, maxNative));
+        const sn = Math.pow(2, sz);
+
+        const loadImg = (url) => new Promise((resolve) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = () => {
+            if (o.useProxy) return resolve(null);
+            // 退回非 CORS 加载保证正常显示
+            const img2 = new Image();
+            img2.onload = () => { this._tainted = true; resolve(img2); };
+            img2.onerror = () => resolve(null);
+            img2.src = url;
+          };
+          img.src = url;
+        });
+
+        if (o.layerProj === 'lonlat') {
+          // EPSG:4326 经纬度直投瓦片（与奥维“经纬度投影”、天地图 _c、地质云 IGSS 一致：tileDeg = 360 / 2^z）
+          const tileDeg = 360 / sn;
+          const xMin = Math.floor((tLonW + 180) / tileDeg);
+          const xMax = Math.floor((tLonE - 1e-9 + 180) / tileDeg);
+          const yMin = Math.max(0, Math.floor((90 - tLatN) / tileDeg));
+          const yMax = Math.min(Math.ceil(180 / tileDeg) - 1, Math.floor((90 - tLatS - 1e-9) / tileDeg));
+
+          const jobs = [];
+          for (let sx = xMin; sx <= xMax; sx++) {
+            for (let sy = yMin; sy <= yMax; sy++) {
+              const wx = ((sx % sn) + sn) % sn;
+              const url = buildTileUrl(o.template, o.parts, wx, sy, sz, o.srcTileSize || 256, o.useProxy);
+              jobs.push(loadImg(url).then(img => ({ sx, sy, img })));
+            }
+          }
+
+          Promise.all(jobs).then(results => {
+            const imgMap = new Map();
+            results.forEach(r => { if (r.img) imgMap.set(`${r.sx}_${r.sy}`, r.img); });
+            if (imgMap.size === 0) { done(null, tile); return; }
+
+            for (let sx = xMin; sx <= xMax; sx++) {
+              const tileLonW = sx * tileDeg - 180;
+              const tileLonE = (sx + 1) * tileDeg - 180;
+              const ovLonW = Math.max(tLonW, tileLonW);
+              const ovLonE = Math.min(tLonE, tileLonE);
+              if (ovLonE <= ovLonW) continue;
+
+              const dx0 = ((ovLonW - tLonW) / (tLonE - tLonW)) * size.x;
+              const dx1 = ((ovLonE - tLonW) / (tLonE - tLonW)) * size.x;
+              const dxW = dx1 - dx0;
+
+              for (let py = 0; py < size.y; py++) {
+                const lat = mercYToLat(coords.y + (py + 0.5) / size.y) + dLat;
+                const ryF = (90 - lat) / tileDeg;
+                const sy = Math.floor(ryF);
+                const img = imgMap.get(`${sx}_${sy}`);
+                if (!img) continue;
+                const srcX0 = ((ovLonW - tileLonW) / tileDeg) * img.naturalWidth;
+                const srcW = ((ovLonE - ovLonW) / tileDeg) * img.naturalWidth;
+                const srcY = Math.min(img.naturalHeight - 1, Math.max(0, (ryF - sy) * img.naturalHeight));
+                ctx.drawImage(img, srcX0, srcY, Math.max(1, srcW), 1, dx0, py, dxW, 1.15);
+              }
+            }
+            done(null, tile);
+          });
+        } else {
+          // 墨卡托跨坐标系纠偏（WGS84 <-> GCJ02 叠加对齐）
+          const latToMercY = (lat) => {
+            const rad = Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 180;
+            return (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * sn;
+          };
+          const lonToMercX = (lon) => ((lon + 180) / 360) * sn;
+          const fx0 = lonToMercX(tLonW), fx1 = lonToMercX(tLonE);
+          const fy0 = latToMercY(tLatN), fy1 = latToMercY(tLatS);
+          const xMin = Math.floor(fx0), xMax = Math.floor(fx1 - 1e-9);
+          const yMin = Math.floor(fy0), yMax = Math.floor(fy1 - 1e-9);
+
+          const jobs = [];
+          for (let sx = xMin; sx <= xMax; sx++) {
+            for (let sy = yMin; sy <= yMax; sy++) {
+              const wx = ((sx % sn) + sn) % sn;
+              const url = buildTileUrl(o.template, o.parts, wx, sy, sz, o.srcTileSize || 256, o.useProxy);
+              jobs.push(loadImg(url).then(img => ({ sx, sy, img })));
+            }
+          }
+          Promise.all(jobs).then(results => {
+            results.forEach(({ sx, sy, img }) => {
+              if (!img) return;
+              const dx = ((sx - fx0) / (fx1 - fx0)) * size.x;
+              const dy = ((sy - fy0) / (fy1 - fy0)) * size.y;
+              const dw = (1 / (fx1 - fx0)) * size.x;
+              const dh = (1 / (fy1 - fy0)) * size.y;
+              ctx.drawImage(img, dx, dy, dw, dh);
+            });
+            done(null, tile);
+          });
+        }
+
+        return tile;
+      }
+    });
+
+    const state = {
+      layerStack: [
+        { id: 'slot_base', key: 'gaode_vec', opacity: 1, visible: true }
+      ],
+      gcjCorrection: true,
+      keys: { tdt: '', carto: '' },
+      filter: { bright: 100, contrast: 100, sat: 100 },
+      aspect: '4:3', customW: 900, customH: 650,
+      crs: 'lonlat', llFormat: 'dm', gkBand: 3, gkAutoCM: true, gkManualCM: 105, gkWithZone: true, gkUnit: 'm',
+      gridMode: 'full', gridSpacing: 'auto', gridColor: '#334155', gridOpacity: 0.55,
+      neatlinePad: 36, coordFontSize: 11, fontFamily: 'SimSun, STSong, serif',
+      titleOn: true, titlePos: 'bottom', titleText: '图 1-1  项目区交通位置图', titleSize: 18,
+      northOn: true, northPos: 'tr', northStyle: 'classic', northSize: 44,
+      scaleOn: true, scalePos: 'br', scaleStyle: 'bar', scaleRatio: true,
+      legendOn: false, legendPos: 'bl', printWidthMm: 160, attrOn: true,
+      activeTool: 'pan', features: [], selectedFeatureId: null, drawingPoints: [], tempDrawLayer: null
+    };
+
+    let map = null, activeTileLayers = [], featureLayerGroup = null, featureIdCounter = 1, slotCounter = 2;
+
+    const getPrimaryBasemapKey = () => (state.layerStack.find(s => s.visible && BASEMAPS[s.key])?.key) || 'gaode_vec';
+    const isGcjActive = () => {
+      const bm = BASEMAPS[getPrimaryBasemapKey()];
+      return state.gcjCorrection && bm && bm.crs === 'GCJ02';
+    };
+    const toDisplayLatLng = (wgsLat, wgsLon) => isGcjActive() ? (() => { const g = GeoMath.wgs84ToGcj02(wgsLon, wgsLat); return [g.lat, g.lon]; })() : [wgsLat, wgsLon];
+    const fromDisplayLatLng = (dispLat, dispLon) => isGcjActive() ? GeoMath.gcj02ToWgs84(dispLon, dispLat) : { lat: dispLat, lon: dispLon };
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const store = {
+      get(k, fb) { try { return JSON.parse(localStorage.getItem('tlm.' + k)) ?? fb; } catch { return fb; } },
+      set(k, v) { try { localStorage.setItem('tlm.' + k, JSON.stringify(v)); } catch {} }
+    };
+
+    function showToast(msg, type = 'info') {
+      const c = document.getElementById('toast-container');
+      const colors = { info: 'bg-slate-800 text-white border-slate-700', success: 'bg-emerald-600 text-white border-emerald-500', warn: 'bg-amber-600 text-white border-amber-500', error: 'bg-red-600 text-white border-red-500' };
+      const el = document.createElement('div');
+      el.className = `px-3.5 py-2 rounded-lg shadow-lg border text-xs font-medium pointer-events-auto transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = msg; c.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; setTimeout(() => el.remove(), 300); }, 2800);
+    }
+
+    function initMap() {
+      map = L.map('leaflet-map', { center: toDisplayLatLng(34.00, 104.65), zoom: 10, zoomControl: true, doubleClickZoom: false, maxZoom: 20 });
+      featureLayerGroup = L.layerGroup().addTo(map);
+      syncLayerStack();
+      map.on('move zoom moveend zoomend resize', () => { document.getElementById('zoom-input').value = map.getZoom(); renderCartoOverlay(); });
+      map.on('mousemove', e => { const w = fromDisplayLatLng(e.latlng.lat, e.latlng.lng); updateLiveCoords(w.lon, w.lat); });
+      map.on('click', handleMapClick);
+      map.on('dblclick', handleMapDblClick);
+      new ResizeObserver(() => { map.invalidateSize(); renderCartoOverlay(); }).observe(document.getElementById('frame-container'));
+      updateSheetLayout(); updateSpacingOptions(); renderCartoOverlay();
+    }
+
+    /*************************************************************************
+     * 三、多层叠加与透明度引擎
+     *************************************************************************/
+    function makeTileLayer(def, bm, cors, opacity = 1) {
+      const dispCrs = isGcjActive() ? 'GCJ02' : 'WGS84';
+      const layerCrs = state.gcjCorrection ? (bm.crs || 'WGS84') : dispCrs;
+      const layerProj = bm.proj || 'mercator';
+      const parts = Array.isArray(def.parts) ? def.parts : Array.from(def.parts || '');
+
+      // 经纬度投影 或 跨坐标系（WGS84 <-> GCJ02）叠加时，自动使用实时重投影/纠偏层
+      if (layerProj === 'lonlat' || layerCrs !== dispCrs) {
+        return new ReprojectTileLayer({
+          template: def.url,
+          parts,
+          maxNativeZoom: def.maxZoom || 18,
+          maxZoom: 20,
+          tileSize: 256,
+          srcTileSize: def.tileSize || 256,
+          opacity,
+          useProxy: !!def.useProxy,
+          layerProj,
+          layerCrs,
+          dispCrs
+        });
+      }
+
+      const is512 = def.tileSize === 512;
+      return new TemplateTileLayer('', {
+        template: def.url,
+        parts,
+        maxNativeZoom: (def.maxZoom || 18) + (is512 ? 1 : 0),
+        maxZoom: 20,
+        tileSize: is512 ? 512 : 256,
+        zoomOffset: is512 ? -1 : 0,
+        opacity,
+        useProxy: !!def.useProxy,
+        crossOrigin: cors ? 'anonymous' : false
+      });
+    }
+
+    function syncLayerStack() {
+      const center = activeTileLayers.length ? fromDisplayLatLng(map.getCenter().lat, map.getCenter().lng) : null;
+      activeTileLayers.forEach(item => map.removeLayer(item.layer));
+      activeTileLayers = [];
+      let z = 1;
+      state.layerStack.forEach(slot => {
+        if (!slot.visible) return;
+        const bm = BASEMAPS[slot.key];
+        if (!bm) return;
+        if (bm.needs && !state.keys[bm.needs]) return;
+        bm.layers.forEach(def => {
+          const url = def.url.replace('{tk}', encodeURIComponent(state.keys.tdt)).replace('{carto}', encodeURIComponent(state.keys.carto));
+          const layer = makeTileLayer({ ...def, url }, bm, true, slot.opacity);
+          layer.addTo(map).setZIndex(z++);
+          const item = { slotId: slot.id, layer, bmKey: slot.key, opacity: slot.opacity };
+          activeTileLayers.push(item);
+          if (layer instanceof TemplateTileLayer) {
+            let loaded = 0, probed = false;
+            layer.on('tileload', () => loaded++);
+            layer.on('tileerror', e => {
+              if (loaded || probed || def.useProxy) return;
+              probed = true;
+              const img = new Image();
+              img.onload = () => {
+                const idx = activeTileLayers.indexOf(item);
+                if (idx < 0 || loaded) return;
+                map.removeLayer(item.layer);
+                const nl = makeTileLayer({ ...def, url }, bm, false, slot.opacity).addTo(map).setZIndex(item.layer.options.zIndex || 1);
+                activeTileLayers[idx] = { ...item, layer: nl };
+                applyMapFilters();
+              };
+              img.src = e.tile.src;
+            });
+          }
+        });
+      });
+      if (center) map.setView(toDisplayLatLng(center.lat, center.lon), map.getZoom(), { animate: false });
+      document.getElementById('quick-basemap').value = getPrimaryBasemapKey();
+      applyMapFilters();
+      renderLayerStackUI();
+      rerenderAllFeatures();
+      renderCartoOverlay();
+    }
+
+    function setBaseLayer(key) {
+      const bm = BASEMAPS[key]; if (!bm) return false;
+      if (bm.needs && !state.keys[bm.needs]) {
+        showToast(bm.needs === 'tdt' ? '请先填写天地图 tk' : '请先填写 CARTO API Key', 'warn');
+        document.querySelector('.tab-btn[data-tab="tab-basemap"]').click();
+        return false;
+      }
+      if (!state.layerStack.length) state.layerStack.push({ id: 'slot_base', key, opacity: 1, visible: true });
+      else { state.layerStack[0].key = key; state.layerStack[0].visible = true; }
+      syncLayerStack();
+      syncBasemapCards();
+      return true;
+    }
+
+    function renderLayerStackUI() {
+      const box = document.getElementById('layer-stack-list');
+      if (!box) return;
+      box.innerHTML = '';
+      const optionsHtml = Object.entries(BASEMAPS).map(([k, bm]) => {
+        const pTag = bm.proj === 'lonlat' ? '4326' : bm.crs;
+        return `<option value="${k}">${esc(bm.name)} (${pTag})</option>`;
+      }).join('');
+      state.layerStack.forEach((slot, idx) => {
+        const card = document.createElement('div');
+        card.className = 'bg-white border border-blue-200 rounded p-2 space-y-1.5';
+        const role = idx === 0 ? '主底图' : `叠加层 ${idx}`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${idx === 0 ? 'bg-slate-800 text-white' : 'bg-blue-100 text-blue-700'}">${role}</span>
+            <select class="ls-sel flex-1 min-w-0 border border-slate-300 rounded px-1.5 py-0.5 bg-white text-[11px]">${optionsHtml}</select>
+            <button class="ls-vis p-1 text-slate-500 hover:text-blue-600" title="显隐"><i class="fa-solid ${slot.visible ? 'fa-eye' : 'fa-eye-slash'}"></i></button>
+            ${idx > 0 ? '<button class="ls-del p-1 text-slate-400 hover:text-red-600" title="移除"><i class="fa-solid fa-trash"></i></button>' : ''}
+          </div>
+          <div class="flex items-center gap-2 text-[10px] text-slate-600">
+            <span>透明度</span>
+            <input class="ls-op flex-1 accent-blue-600" type="range" min="0" max="1" step="0.05" value="${slot.opacity}" />
+            <span class="w-8 text-right font-mono">${Math.round(slot.opacity * 100)}%</span>
+          </div>`;
+        card.querySelector('.ls-sel').value = slot.key;
+        card.querySelector('.ls-sel').addEventListener('change', e => {
+          slot.key = e.target.value;
+          const bm = BASEMAPS[slot.key];
+          if (bm?.needs && !state.keys[bm.needs]) showToast('该图层需要填写密钥', 'warn');
+          syncLayerStack();
+          syncBasemapCards();
+        });
+        card.querySelector('.ls-vis').addEventListener('click', () => { slot.visible = !slot.visible; syncLayerStack(); });
+        card.querySelector('.ls-op').addEventListener('input', e => {
+          slot.opacity = Number(e.target.value);
+          card.querySelector('.font-mono').textContent = Math.round(slot.opacity * 100) + '%';
+          activeTileLayers.filter(it => it.slotId === slot.id).forEach(it => it.layer.setOpacity(slot.opacity));
+        });
+        const delBtn = card.querySelector('.ls-del');
+        if (delBtn) delBtn.addEventListener('click', () => { state.layerStack = state.layerStack.filter(s => s.id !== slot.id); syncLayerStack(); });
+        box.appendChild(card);
+      });
+    }
+
+    const isExportable = () => activeTileLayers.length > 0 && activeTileLayers.every(it => {
+      if (it.layer instanceof ReprojectTileLayer) return !it.layer._tainted;
+      return !!it.layer.options.crossOrigin;
+    });
+
+    function syncBasemapCards() {
+      const pk = getPrimaryBasemapKey();
+      document.querySelectorAll('.basemap-card').forEach(c => {
+        const on = c.dataset.key === pk;
+        c.classList.toggle('ring-2', on); c.classList.toggle('ring-blue-600', on); c.classList.toggle('bg-blue-50', on);
+      });
+    }
+    function renderBasemapUI() {
+      const sel = document.getElementById('quick-basemap'), cards = document.getElementById('basemap-cards');
+      sel.innerHTML = ''; cards.innerHTML = '';
+      Object.entries(BASEMAPS).forEach(([k, bm]) => {
+        sel.add(new Option(bm.name, k));
+        const card = document.createElement('div');
+        card.dataset.key = k;
+        const pTag = bm.proj === 'lonlat' ? '4326' : bm.crs;
+        card.className = 'basemap-card p-2 rounded border border-slate-200 bg-white hover:border-blue-400 cursor-pointer transition flex flex-col justify-between';
+        card.innerHTML = `<div class="font-medium text-slate-800 text-[11px] truncate">${esc(bm.name)}</div><div class="flex items-center justify-between mt-1"><span class="text-[9px] px-1 rounded bg-slate-100 text-slate-600">${bm.tag}</span><span class="text-[9px] text-slate-400">${pTag}</span></div>`;
+        card.addEventListener('click', () => setBaseLayer(k));
+        cards.appendChild(card);
+      });
+      syncBasemapCards();
+      renderLayerStackUI();
+    }
+
+    /* 自定义图源（兼容奥维参数，无 .ovmap 加密导入） */
+    let customSources = [];
+    function parseServerParts(t) {
+      t = String(t || '').trim(); if (!t) return [];
+      const r = t.match(/^([a-z]|\d+)\s*(?:-|~|至|到)\s*([a-z]|\d+)$/i);
+      if (r) {
+        const [, a, b] = r, num = /^\d+$/.test(a) && /^\d+$/.test(b);
+        const f = num ? +a : a.charCodeAt(0), to = num ? +b : b.charCodeAt(0);
+        if (to >= f && to - f < 64) return Array.from({ length: to - f + 1 }, (_, i) => num ? String(f + i) : String.fromCharCode(f + i));
+      }
+      const list = t.split(/[\s,，;；|]+/).filter(Boolean);
+      return list.length === 1 && /^(\d{2,}|abc|abcd)$/i.test(list[0]) ? Array.from(list[0]) : list;
+    }
+    function joinTileUrl(host, port, path) {
+      host = String(host || '').trim(); path = String(path || '').trim(); port = String(port || '').trim();
+      if (!path) throw new Error('请填写 URL');
+      if (/^https?:\/\//i.test(path)) return path;
+      if (!host) throw new Error('请填写主机名，或在 URL 栏粘贴完整的 http(s) 地址');
+      let scheme = (host.match(/^https?:\/\//i) || [''])[0];
+      host = host.slice(scheme.length).replace(/\/+$/, '');
+      if (!scheme) scheme = (port === '443') ? 'https://' : (port === '80' || /^((\d{1,3}\.){3}\d{1,3}|localhost)$/i.test(host)) ? 'http://' : 'https://';
+      const def = !port || port === '0' || (scheme === 'https://' && port === '443') || (scheme === 'http://' && port === '80');
+      return scheme + host + (def ? '' : ':' + port) + (path.startsWith('/') ? path : '/' + path);
+    }
+    function makeSource(r) {
+      let url = joinTileUrl(r.host, r.port, r.url);
+      let parts = Array.isArray(r.parts) ? r.parts.map(String) : parseServerParts(r.parts);
+      const sw = url.match(/\{switch:([^}]*)\}/i);
+      if (sw) { parts = sw[1].split(','); url = url.replace(sw[0], '{s}'); }
+      const has = k => new RegExp('\\{\\s*\\$?\\s*[!\\-]?\\s*' + k + '\\b', 'i').test(url);
+      if (!((has('x') && has('y') && has('z')) || has('q') || has('quadkey'))) {
+        throw new Error('URL 中缺少 {$x} {$y} {$z} 占位符');
+      }
+      let proj = r.proj === 'lonlat' ? 'lonlat' : 'mercator';
+      let crs = r.crs === 'GCJ02' ? 'GCJ02' : 'WGS84';
+      if (r.projMode === 'mercator_gcj02') { proj = 'mercator'; crs = 'GCJ02'; }
+      else if (r.projMode === 'lonlat_wgs84') { proj = 'lonlat'; crs = 'WGS84'; }
+      else if (r.projMode === 'mercator_wgs84') { proj = 'mercator'; crs = 'WGS84'; }
+      const name = String(r.name || '').trim() || new URL(url.replace(/\{[^}]*\}/g, '1')).hostname;
+      return {
+        id: 'u_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        name, url, parts, proj, crs,
+        maxZoom: Math.min(22, Math.max(1, Number(r.maxZoom) || 18)),
+        tileSize: Number(r.tileSize) === 512 || /\{\s*\$?x\s*\/\s*2/i.test(url) ? 512 : 256,
+        useProxy: !!r.useProxy
+      };
+    }
+    function registerSource(src) {
+      BASEMAPS[src.id] = {
+        name: src.name, tag: '自定义', crs: src.crs || 'WGS84', proj: src.proj || 'mercator', attr: src.name, custom: true,
+        layers: [{ url: src.url, parts: src.parts, maxZoom: src.maxZoom, tileSize: src.tileSize, useProxy: src.useProxy }]
+      };
+    }
+    function addSource(src) {
+      const i = customSources.findIndex(x => x.name === src.name);
+      if (i >= 0) { src.id = customSources[i].id; customSources[i] = src; } else customSources.push(src);
+      registerSource(src); store.set('sources', customSources); renderBasemapUI(); renderSourceList(); return src;
+    }
+    function fillSourceForm(r) {
+      const set = (id, v) => { document.getElementById(id).value = v; };
+      set('src-name', r.name || ''); set('src-host', r.host || ''); set('src-port', r.port || '');
+      set('src-parts', Array.isArray(r.parts) ? r.parts.join(',') : (r.parts || ''));
+      set('src-url', r.url || ''); set('src-max', r.maxZoom || 18); set('src-size', r.tileSize || 256);
+      const pm = r.proj === 'lonlat' ? 'lonlat_wgs84' : (r.crs === 'GCJ02' ? 'mercator_gcj02' : 'mercator_wgs84');
+      set('src-proj-mode', pm);
+      document.getElementById('src-proxy').checked = !!r.useProxy;
+    }
+    function renderSourceList() {
+      const list = document.getElementById('src-list'); list.innerHTML = '';
+      customSources.forEach(src => {
+        const pLabel = src.proj === 'lonlat' ? '经纬度' : (src.crs === 'GCJ02' ? '墨卡托中国' : '墨卡托全球');
+        const row = document.createElement('div');
+        row.className = 'flex items-center gap-1 bg-white border border-slate-200 rounded px-2 py-1';
+        row.innerHTML = `<span class="flex-1 min-w-0 truncate" title="${esc(src.name)} (${pLabel})">${esc(src.name)} <span class="text-[9px] text-slate-400">[${pLabel}]</span></span><button class="s-use text-blue-600">底图</button><button class="s-ov text-emerald-600">叠加</button><button class="s-edit text-slate-500">改</button><button class="s-del text-red-600">删</button>`;
+        row.querySelector('.s-use').addEventListener('click', () => setBaseLayer(src.id));
+        row.querySelector('.s-ov').addEventListener('click', () => {
+          state.layerStack.push({ id: 'slot_' + (slotCounter++), key: src.id, opacity: 0.65, visible: true });
+          syncLayerStack(); showToast(`已叠加：${src.name}`, 'success');
+        });
+        row.querySelector('.s-edit').addEventListener('click', () => fillSourceForm(src));
+        row.querySelector('.s-del').addEventListener('click', () => {
+          state.layerStack = state.layerStack.filter(s => s.key !== src.id);
+          customSources = customSources.filter(x => x.id !== src.id);
+          delete BASEMAPS[src.id]; store.set('sources', customSources);
+          if (!state.layerStack.length) state.layerStack.push({ id: 'slot_base', key: 'gaode_vec', opacity: 1, visible: true });
+          renderBasemapUI(); renderSourceList(); syncLayerStack();
+        });
+        list.appendChild(row);
+      });
+    }
+    async function importSourceFile(file) {
+      const buf = await file.arrayBuffer(), base = file.name.replace(/\.[^.]+$/, ''), ext = file.name.split('.').pop().toLowerCase();
+      try {
+        const text = new TextDecoder().decode(buf);
+        const records = ext === 'json' ? (Array.isArray(JSON.parse(text)) ? JSON.parse(text) : [JSON.parse(text)]) : (() => {
+          const doc = new DOMParser().parseFromString(text, 'text/xml');
+          const nodes = Array.from(doc.querySelectorAll('customMapSource'));
+          return (nodes.length ? nodes : [doc.documentElement]).map(n => {
+            const all = [n, ...n.querySelectorAll('*')];
+            const t = re => (all.find(e => re.test(e.tagName) && !e.children.length)?.textContent || '').trim();
+            const ue = all.find(e => !e.children.length && /\{\s*\$?[!\-]?(x|q|quadkey)\b/i.test(e.textContent));
+            return { name: t(/^name$/i) || base, host: t(/^host(name)?$/i), port: t(/^port$/i), url: ue?.textContent.trim() || '', parts: t(/^server_?parts?$/i), maxZoom: t(/^max_?zoom$/i) };
+          });
+        })();
+        const added = records.map(r => addSource(makeSource(r)));
+        showToast(`已导入 ${added.length} 个图源`, 'success');
+      } catch (e) { showToast('导入失败：' + e.message, 'error'); }
+    }
+    function initSources() {
+      state.keys = { ...state.keys, ...store.get('keys', {}) };
+      store.get('sources', []).forEach(s => { if (s && s.id && s.url) { customSources.push(s); registerSource(s); } });
+      renderBasemapUI(); renderSourceList();
+      document.getElementById('tdt-tk-input').value = state.keys.tdt;
+      document.getElementById('carto-key-input').value = state.keys.carto;
+      document.getElementById('btn-apply-tdt').addEventListener('click', () => { state.keys.tdt = document.getElementById('tdt-tk-input').value.trim(); store.set('keys', state.keys); syncLayerStack(); showToast('已保存天地图 tk', 'success'); });
+      document.getElementById('btn-apply-carto').addEventListener('click', () => { state.keys.carto = document.getElementById('carto-key-input').value.trim(); store.set('keys', state.keys); syncLayerStack(); showToast('已保存 CARTO Key', 'success'); });
+      document.getElementById('btn-add-overlay').addEventListener('click', () => {
+        state.layerStack.push({ id: 'slot_' + (slotCounter++), key: 'gaode_lbl', opacity: 0.85, visible: true });
+        syncLayerStack();
+      });
+      document.getElementById('btn-src-save').addEventListener('click', () => {
+        const val = id => document.getElementById(id).value;
+        try {
+          const src = addSource(makeSource({
+            name: val('src-name'), host: val('src-host'), port: val('src-port'), parts: val('src-parts'),
+            url: val('src-url'), maxZoom: val('src-max'), tileSize: val('src-size'),
+            projMode: val('src-proj-mode'),
+            useProxy: document.getElementById('src-proxy').checked
+          }));
+          showToast(`已保存图源：${src.name}，可在列表点击“底图”或“叠加”`, 'success');
+        } catch (err) { showToast(err.message, 'warn'); }
+      });
+      const fi = document.getElementById('src-file');
+      document.getElementById('btn-src-import').addEventListener('click', () => fi.click());
+      fi.addEventListener('change', () => { if (fi.files[0]) importSourceFile(fi.files[0]); fi.value = ''; });
+      document.getElementById('btn-src-export').addEventListener('click', () => {
+        if (!customSources.length) return showToast('还没有自定义图源', 'warn');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(customSources, null, 2)], { type: 'application/json' })); a.download = '自定义图源.json'; a.click();
+      });
+    }
+    function applyMapFilters() {
+      const p = map.getPane('tilePane');
+      if (p) p.style.filter = `brightness(${state.filter.bright}%) contrast(${state.filter.contrast}%) saturate(${state.filter.sat}%)`;
+    }
+
+    /*************************************************************************
+     * 四、图幅布局与 SVG 渲染（四角标注紧贴角点且防重叠）
+     *************************************************************************/
+    function updateSheetLayout() {
+      const ws = document.getElementById('workspace-area'), sheet = document.getElementById('map-sheet');
+      const availW = Math.max(360, ws.clientWidth - 48), availH = Math.max(300, ws.clientHeight - 48);
+      let tW, tH;
+      if (state.aspect === 'custom') { tW = Math.min(availW, state.customW); tH = Math.min(availH, state.customH); }
+      else {
+        const [rw, rh] = state.aspect.split(':').map(Number), ratio = rw / rh;
+        if (availW / availH > ratio) { tH = Math.min(availH, 820); tW = Math.round(tH * ratio); }
+        else { tW = Math.min(availW, 1100); tH = Math.round(tW / ratio); }
+      }
+      sheet.style.width = `${tW}px`; sheet.style.height = `${tH}px`;
+      ['sheet-title-top', 'sheet-title-bottom'].forEach(id => {
+        const el = document.getElementById(id);
+        el.style.fontFamily = state.fontFamily; el.style.fontSize = `${state.titleSize}px`; el.textContent = state.titleText;
+      });
+      document.getElementById('sheet-title-top').classList.toggle('hidden', !(state.titleOn && state.titlePos === 'top'));
+      document.getElementById('sheet-title-bottom').classList.toggle('hidden', !(state.titleOn && state.titlePos === 'bottom'));
+      const pad = state.neatlinePad, me = document.getElementById('leaflet-map');
+      me.style.top = me.style.bottom = me.style.left = me.style.right = `${pad}px`;
+      if (map) setTimeout(() => { map.invalidateSize(); renderCartoOverlay(); }, 60);
+    }
+
+    function updateLiveCoords(lon, lat) {
+      document.getElementById('live-lonlat').textContent = `${lon.toFixed(4)}°E, ${lat.toFixed(4)}°N`;
+      const lbl = document.getElementById('live-proj-label'), val = document.getElementById('live-proj');
+      if (state.crs === 'gk') { const g = GeoMath.lonLatToGK(lon, lat, state.gkBand, state.gkAutoCM ? null : state.gkManualCM, state.gkWithZone); lbl.textContent = `CGCS2000(${state.gkBand}°):`; val.textContent = `X=${g.x.toFixed(1)}, Y=${g.y.toFixed(1)}`; }
+      else if (state.crs === 'utm') { const u = GeoMath.lonLatToUTM(lon, lat); lbl.textContent = `UTM ${u.zone}${u.hemi}:`; val.textContent = `N=${u.x.toFixed(1)}, E=${u.y.toFixed(1)}`; }
+      else if (state.crs === 'webmercator') { const wm = GeoMath.lonLatToWebMercator(lon, lat); lbl.textContent = `EPSG:3857:`; val.textContent = `X=${wm.y.toFixed(0)}, Y=${wm.x.toFixed(0)}`; }
+      else { const g = GeoMath.lonLatToGK(lon, lat, 3, null, true); lbl.textContent = `CGCS2000(3°):`; val.textContent = `X=${g.x.toFixed(0)}, Y=${g.y.toFixed(0)}`; }
+    }
+    const getMetersPerPixel = () => (156543.03392 * Math.cos(map.getCenter().lat * Math.PI / 180)) / Math.pow(2, map.getZoom());
+    const chooseNiceStep = (span, cands) => cands.find(c => span / c >= 2 && span / c <= 6) || cands[cands.length - 1];
+
+    function computeGridData(W, H, pad) {
+      const innerW = W - 2 * pad, innerH = H - 2 * pad;
+      if (innerW <= 20 || innerH <= 20) return null;
+      const nw = fromDisplayLatLng(map.containerPointToLatLng([0, 0]).lat, map.containerPointToLatLng([0, 0]).lng);
+      const se = fromDisplayLatLng(map.containerPointToLatLng([innerW, innerH]).lat, map.containerPointToLatLng([innerW, innerH]).lng);
+      const cWgs = fromDisplayLatLng(map.getCenter().lat, map.getCenter().lng);
+      const vLines = [], hLines = [];
+      if (state.gridMode === 'none') return { vLines, hLines, innerW, innerH };
+      const inside = (p, max) => p >= 4 && p <= max - 4;
+      if (state.crs === 'lonlat') {
+        const span = Math.max(Math.abs(se.lon - nw.lon), Math.abs(nw.lat - se.lat));
+        const cands = [1/60, 2/60, 5/60, 10/60, 15/60, 20/60, 30/60, 1, 2, 5, 10];
+        let step = state.gridSpacing === 'auto' ? chooseNiceStep(span, cands) : parseFloat(state.gridSpacing);
+        if (span / step > 40) step = chooseNiceStep(span, cands);
+        if (state.gridMode === 'corners') {
+          vLines.push({ a: 0, b: 0, label: GeoMath.formatLonLat(nw.lon, true, state.llFormat) });
+          vLines.push({ a: innerW, b: innerW, label: GeoMath.formatLonLat(se.lon, true, state.llFormat) });
+          hLines.push({ a: 0, b: 0, label: GeoMath.formatLonLat(nw.lat, false, state.llFormat) });
+          hLines.push({ a: innerH, b: innerH, label: GeoMath.formatLonLat(se.lat, false, state.llFormat) });
+        } else {
+          for (let lon = Math.ceil(nw.lon / step) * step; lon <= se.lon; lon += step) {
+            const x = map.latLngToContainerPoint(toDisplayLatLng(cWgs.lat, lon)).x;
+            if (inside(x, innerW)) vLines.push({ a: x, b: x, label: GeoMath.formatLonLat(lon, true, state.llFormat) });
+          }
+          for (let lat = Math.ceil(se.lat / step) * step; lat <= nw.lat; lat += step) {
+            const y = map.latLngToContainerPoint(toDisplayLatLng(lat, cWgs.lon)).y;
+            if (inside(y, innerH)) hLines.push({ a: y, b: y, label: GeoMath.formatLonLat(lat, false, state.llFormat) });
+          }
+        }
+        return { vLines, hLines, innerW, innerH };
+      }
+      let projFn, invFn, useKm = false;
+      if (state.crs === 'gk') {
+        const info = GeoMath.getGKZoneInfo(cWgs.lon, state.gkBand), cm = state.gkAutoCM ? info.cm : state.gkManualCM;
+        const zone = state.gkAutoCM ? info.zone : (state.gkBand === 3 ? Math.round(cm / 3) : Math.round((cm + 3) / 6));
+        document.getElementById('gk-info-badge').textContent = `当前：${state.gkBand}°带 第${zone}带，中央子午线 ${cm}°E`;
+        projFn = (lo, la) => GeoMath.lonLatToGK(lo, la, state.gkBand, cm, state.gkWithZone);
+        invFn = (x, y) => GeoMath.gkToLonLat(x, y, state.gkBand, cm);
+        useKm = state.gkUnit === 'km';
+      } else if (state.crs === 'utm') {
+        const u = GeoMath.lonLatToUTM(cWgs.lon, cWgs.lat);
+        document.getElementById('utm-info-badge').textContent = `自动识别带号：${u.zone}${u.hemi}`;
+        projFn = (lo, la) => GeoMath.lonLatToUTM(lo, la, u.zone);
+        invFn = (x, y) => GeoMath.utmToLonLat(x, y, u.zone, u.hemi === 'S');
+      } else {
+        const R = 20037508.34;
+        projFn = (lo, la) => GeoMath.lonLatToWebMercator(lo, la);
+        invFn = (x, y) => ({ lon: y / R * 180, lat: (2 * Math.atan(Math.exp(x / R * Math.PI)) - Math.PI / 2) * 180 / Math.PI });
+      }
+      const corners = [[nw.lon, nw.lat], [se.lon, nw.lat], [nw.lon, se.lat], [se.lon, se.lat]].map(p => projFn(p[0], p[1]));
+      const minX = Math.min(...corners.map(c => c.x)), maxX = Math.max(...corners.map(c => c.x)), minY = Math.min(...corners.map(c => c.y)), maxY = Math.max(...corners.map(c => c.y));
+      const span = Math.max(maxX - minX, maxY - minY), cands = [500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
+      let step = state.gridSpacing === 'auto' ? chooseNiceStep(span, cands) : parseFloat(state.gridSpacing);
+      if (span / step > 40) step = chooseNiceStep(span, cands);
+      const fmtVal = v => useKm ? `${(v / 1000).toFixed(step < 1000 ? 1 : 0)}km` : `${Math.round(v)}`;
+      if (state.gridMode === 'corners') {
+        vLines.push({ a: 0, b: 0, label: fmtVal(corners[0].y) }); vLines.push({ a: innerW, b: innerW, label: fmtVal(corners[3].y) });
+        hLines.push({ a: 0, b: 0, label: fmtVal(corners[0].x) }); hLines.push({ a: innerH, b: innerH, label: fmtVal(corners[3].x) });
+        return { vLines, hLines, innerW, innerH };
+      }
+      const screen = (x, y) => { const ll = invFn(x, y); return map.latLngToContainerPoint(toDisplayLatLng(ll.lat, ll.lon)); };
+      for (let v = Math.ceil(minY / step) * step; v <= maxY; v += step) {
+        const p = screen(maxX, v), q = screen(minX, v), at = y => p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y);
+        const a = at(0), b = at(innerH); if (inside(a, innerW) || inside(b, innerW)) vLines.push({ a, b, label: fmtVal(v) });
+      }
+      for (let v = Math.ceil(minX / step) * step; v <= maxX; v += step) {
+        const p = screen(v, minY), q = screen(v, maxY), at = x => p.y + (q.y - p.y) * (x - p.x) / (q.x - p.x);
+        const a = at(0), b = at(innerW); if (inside(a, innerH) || inside(b, innerH)) hLines.push({ a, b, label: fmtVal(v) });
+      }
+      return { vLines, hLines, innerW, innerH };
+    }
+
+    function computeScaleData() {
+      const mpp = getMetersPerPixel(), raw = mpp * 110;
+      const steps = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000];
+      let best = steps[0]; for (const s of steps) if (s <= raw * 1.35) best = s;
+      const barPx = best / mpp, isKm = best >= 1000, maxVal = isKm ? best / 1000 : best;
+      const ratio = Math.round(mpp * document.getElementById('map-sheet').clientWidth / (state.printWidthMm / 1000));
+      const nr = ratio > 10000 ? Math.round(ratio / 1000) * 1000 : Math.round(ratio / 100) * 100;
+      return { barPx, maxVal, halfVal: maxVal / 2, unit: isKm ? '千米' : '米', ratioText: `约 1:${nr.toLocaleString()}` };
+    }
+
+    function renderCartoOverlay() {
+      const container = document.getElementById('frame-container'), svg = document.getElementById('carto-svg');
+      const W = container.clientWidth, H = container.clientHeight;
+      if (W < 60 || H < 60) return;
+      const pad = state.neatlinePad, data = computeGridData(W, H, pad);
+      if (!data) return;
+      const { vLines, hLines, innerW, innerH } = data, fs = state.coordFontSize, ff = state.fontFamily;
+      let html = '';
+      html += `<rect x="0" y="0" width="${W}" height="${pad}" fill="#fff"/><rect x="0" y="${H - pad}" width="${W}" height="${pad}" fill="#fff"/><rect x="0" y="0" width="${pad}" height="${H}" fill="#fff"/><rect x="${W - pad}" y="0" width="${pad}" height="${H}" fill="#fff"/>`;
+
+      if (state.gridMode === 'full') {
+        const st = `stroke="${state.gridColor}" stroke-opacity="${state.gridOpacity}" stroke-width="0.8"`;
+        html += `<clipPath id="inner-clip"><rect x="${pad}" y="${pad}" width="${innerW}" height="${innerH}"/></clipPath><g clip-path="url(#inner-clip)">`;
+        vLines.forEach(v => html += `<line x1="${pad + v.a}" y1="${pad}" x2="${pad + v.b}" y2="${H - pad}" ${st}/>`);
+        hLines.forEach(h => html += `<line x1="${pad}" y1="${pad + h.a}" x2="${W - pad}" y2="${pad + h.b}" ${st}/>`);
+        html += `</g>`;
+      }
+      html += `<rect x="1.5" y="1.5" width="${W - 3}" height="${H - 3}" fill="none" stroke="#0f172a" stroke-width="2.2"/>`;
+      html += `<rect x="${pad}" y="${pad}" width="${innerW}" height="${innerH}" fill="none" stroke="#0f172a" stroke-width="1.1"/>`;
+
+      // 四侧刻度线与坐标文字（corners 模式紧贴四角内侧 3px，既不重叠又不远离角点）
+      if (state.gridMode !== 'none') {
+        const tl = 5, isC = state.gridMode === 'corners', on = (p, m) => p >= -0.5 && p <= m + 0.5;
+        const txt = (x, y, lbl, rot, anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" dominant-baseline="central" font-size="${fs}" font-family="${ff}" fill="#0f172a"${rot ? ` transform="rotate(${rot} ${x} ${y})"` : ''}>${lbl}</text>`;
+        const tk = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#0f172a" stroke-width="1"/>`;
+        const edgeGap = 3;
+        vLines.forEach(v => {
+          if (on(v.a, innerW)) {
+            const x = pad + v.a, anchor = isC ? (v.a <= 1 ? 'start' : 'end') : 'middle', tx = isC ? (v.a <= 1 ? pad + edgeGap : W - pad - edgeGap) : x;
+            html += tk(x, pad, x, pad - tl) + txt(tx, pad * 0.5, v.label, 0, anchor);
+          }
+          if (on(v.b, innerW)) {
+            const x = pad + v.b, anchor = isC ? (v.b <= 1 ? 'start' : 'end') : 'middle', tx = isC ? (v.b <= 1 ? pad + edgeGap : W - pad - edgeGap) : x;
+            html += tk(x, H - pad, x, H - pad + tl) + txt(tx, H - pad * 0.5, v.label, 0, anchor);
+          }
+        });
+        hLines.forEach(h => {
+          if (on(h.a, innerH)) { html += tk(pad, pad + h.a, pad - tl, pad + h.a); if (!isC) html += txt(pad * 0.5, pad + h.a, h.label, -90); }
+          if (on(h.b, innerH)) { html += tk(W - pad, pad + h.b, W - pad + tl, pad + h.b); if (!isC) html += txt(W - pad * 0.5, pad + h.b, h.label, 90); }
+        });
+        if (isC && hLines.length >= 2) {
+          html += txt(pad * 0.5, pad + edgeGap, hLines[0].label, -90, 'end');
+          html += txt(pad * 0.5, H - pad - edgeGap, hLines[1].label, -90, 'start');
+          html += txt(W - pad * 0.5, pad + edgeGap, hLines[0].label, 90, 'start');
+          html += txt(W - pad * 0.5, H - pad - edgeGap, hLines[1].label, 90, 'end');
+        }
+      }
+
+      if (state.northOn) {
+        const s = state.northSize, m = 14;
+        let nx = pad + innerW - m - s / 2, ny = pad + m + s / 2;
+        if (state.northPos === 'tl') { nx = pad + m + s / 2; ny = pad + m + s / 2; }
+        if (state.northPos === 'bl') { nx = pad + m + s / 2; ny = pad + innerH - m - s / 2; }
+        if (state.northPos === 'br') { nx = pad + innerW - m - s / 2; ny = pad + innerH - m - s / 2; }
+        html += `<g transform="translate(${nx},${ny})"><circle cx="0" cy="0" r="${s * 0.62}" fill="rgba(255,255,255,0.84)" stroke="rgba(15,23,42,0.15)"/>`;
+        if (state.northStyle === 'classic') html += `<text x="0" y="${-s * 0.34}" text-anchor="middle" font-size="${Math.round(s * 0.28)}" font-weight="bold" font-family="serif" fill="#0f172a">N</text><polygon points="0,${-s * 0.26} ${-s * 0.22},${s * 0.34} 0,${s * 0.18}" fill="#0f172a"/><polygon points="0,${-s * 0.26} ${s * 0.22},${s * 0.34} 0,${s * 0.18}" fill="#fff" stroke="#0f172a" stroke-width="1.2"/>`;
+        else if (state.northStyle === 'simple') html += `<text x="0" y="${-s * 0.3}" text-anchor="middle" font-size="${Math.round(s * 0.3)}" font-weight="bold" fill="#0f172a">N</text><line x1="0" y1="${s * 0.35}" x2="0" y2="${-s * 0.22}" stroke="#0f172a" stroke-width="2.2"/><polyline points="${-s * 0.16},${-s * 0.05} 0,${-s * 0.24} ${s * 0.16},${-s * 0.05}" fill="none" stroke="#0f172a" stroke-width="2.2"/>`;
+        else html += `<circle cx="0" cy="0" r="${s * 0.38}" fill="none" stroke="#0f172a" stroke-width="1.2"/><polygon points="0,${-s * 0.45} ${-s * 0.12},0 0,${s * 0.45} ${s * 0.12},0" fill="none" stroke="#0f172a"/><polygon points="0,${-s * 0.45} ${-s * 0.12},0 0,0" fill="#0f172a"/><polygon points="0,${-s * 0.45} ${s * 0.12},0 0,0" fill="#dc2626"/><text x="0" y="${-s * 0.48}" text-anchor="middle" font-size="${Math.round(s * 0.24)}" font-weight="bold" fill="#0f172a">N</text>`;
+        html += `</g>`;
+      }
+      if (state.scaleOn) {
+        const sc = computeScaleData(), bW = sc.barPx + 36, bH = state.scaleRatio ? 42 : 30, m = 12;
+        let sx = pad + innerW - m - bW, sy = pad + innerH - m - bH;
+        if (state.scalePos === 'bl') { sx = pad + m; sy = pad + innerH - m - bH; }
+        if (state.scalePos === 'tr') { sx = pad + innerW - m - bW; sy = pad + m; }
+        if (state.scalePos === 'tl') { sx = pad + m; sy = pad + m; }
+        html += `<g transform="translate(${sx},${sy})"><rect x="0" y="0" width="${bW}" height="${bH}" rx="3" fill="rgba(255,255,255,0.88)" stroke="rgba(15,23,42,0.25)"/>`;
+        const bx = 14, by = 18;
+        if (state.scaleStyle === 'bar') { const seg = sc.barPx / 4; for (let i = 0; i < 4; i++) html += `<rect x="${bx + i * seg}" y="${by}" width="${seg}" height="6" fill="${i % 2 === 0 ? '#0f172a' : '#fff'}" stroke="#0f172a" stroke-width="0.9"/>`; }
+        else html += `<polyline points="${bx},${by} ${bx},${by + 6} ${bx + sc.barPx},${by + 6} ${bx + sc.barPx},${by}" fill="none" stroke="#0f172a" stroke-width="1.5"/>`;
+        html += `<text x="${bx}" y="${by - 4}" text-anchor="middle" font-size="10" font-family="${ff}" fill="#0f172a">0</text><text x="${bx + sc.barPx / 2}" y="${by - 4}" text-anchor="middle" font-size="10" font-family="${ff}" fill="#0f172a">${sc.halfVal}</text><text x="${bx + sc.barPx}" y="${by - 4}" text-anchor="middle" font-size="10" font-family="${ff}" fill="#0f172a">${sc.maxVal}${sc.unit}</text>`;
+        if (state.scaleRatio) html += `<text x="${bW / 2}" y="${by + 19}" text-anchor="middle" font-size="10" font-family="${ff}" fill="#334155">${sc.ratioText}</text>`;
+        html += `</g>`;
+      }
+      if (state.legendOn) {
+        const items = getLegendItems();
+        if (items.length) {
+          const iH = 18, bW = Math.max(115, 44 + Math.max(...items.map(it => Math.min(14, it.label.length))) * 11), bH = 22 + items.length * iH + 6, m = 12;
+          let lx = pad + m, ly = pad + innerH - m - bH;
+          if (state.legendPos === 'br') { lx = pad + innerW - m - bW; ly = pad + innerH - m - bH; }
+          if (state.legendPos === 'tl') { lx = pad + m; ly = pad + m; }
+          if (state.legendPos === 'tr') { lx = pad + innerW - m - bW; ly = pad + m; }
+          html += `<g transform="translate(${lx},${ly})"><rect x="0" y="0" width="${bW}" height="${bH}" rx="2" fill="rgba(255,255,255,0.92)" stroke="#0f172a"/><text x="${bW / 2}" y="15" text-anchor="middle" font-size="11" font-weight="bold" font-family="${ff}" fill="#0f172a">图 例</text><line x1="8" y1="20" x2="${bW - 8}" y2="20" stroke="#cbd5e1" stroke-width="0.8"/>`;
+          items.forEach((it, idx) => {
+            const iy = 26 + idx * iH;
+            if (it.kind === 'box') html += `<rect x="10" y="${iy + 2}" width="18" height="11" fill="${it.fill}" fill-opacity="0.3" stroke="${it.color}" stroke-width="1.5"/>`;
+            else if (it.kind === 'line') html += `<line x1="10" y1="${iy + 7}" x2="28" y2="${iy + 7}" stroke="${it.color}" stroke-width="2" ${it.dashed ? 'stroke-dasharray="4,2"' : ''}/>`;
+            else html += `<circle cx="19" cy="${iy + 7}" r="4.5" fill="${it.color}" stroke="#fff"/>`;
+            html += `<text x="34" y="${iy + 11}" font-size="11" font-family="${ff}" fill="#0f172a">${esc(it.label.slice(0, 14))}</text>`;
+          });
+          html += `</g>`;
+        }
+      }
+      if (state.attrOn) {
+        const names = [...new Set(state.layerStack.filter(s => s.visible && BASEMAPS[s.key]).map(s => BASEMAPS[s.key].attr))].join(' / ');
+        html += `<text x="${W / 2}" y="${H - pad - 4}" text-anchor="middle" font-size="9" font-family="${ff}" fill="#1e293b" stroke="#fff" stroke-width="2.5" paint-order="stroke">底图：${esc(names || '自定义图层')}</text>`;
+      }
+      svg.innerHTML = html;
+    }
+
+    const getLegendItems = () => state.features.filter(f => f.visible).map(f =>
+      (f.type === 'workbox' || f.type === 'polygon' || f.type === 'kml') ? { kind: 'box', color: f.color || '#dc2626', fill: f.fillColor || f.color || '#dc2626', label: f.name || '范围' } :
+      f.type === 'polyline' ? { kind: 'line', color: f.color || '#2563eb', dashed: f.dashed, label: f.name || '路线' } :
+      f.type === 'point' ? { kind: 'point', color: f.color || '#dc2626', label: f.name || '标记点' } : null
+    ).filter(Boolean).slice(0, 6);
+
+    /*************************************************************************
+     * 五、要素与绘制、KML 解析、高清导出
+     *************************************************************************/
+    function addFeature(feat) { feat.id = 'f_' + (featureIdCounter++); if (feat.visible === undefined) feat.visible = true; state.features.push(feat); rerenderAllFeatures(); renderFeatureList(); renderCartoOverlay(); return feat; }
+    const pickHandler = f => e => { if (state.activeTool !== 'pan') return; L.DomEvent.stopPropagation(e); selectFeature(f.id); };
+    function getPointIconSvg(type, color, size) {
+      if (type === 'star') return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,2 15,9 22,9.5 16.5,14 18.2,21 12,17.2 5.8,21 7.5,14 2,9.5 9,9" fill="${color}" stroke="#fff" stroke-width="1.5"/></svg>`;
+      if (type === 'target') return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="${color}" stroke-width="2.5"/><circle cx="12" cy="12" r="4" fill="${color}"/></svg>`;
+      if (type === 'triangle') return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,3 22,20 2,20" fill="${color}" stroke="#fff" stroke-width="1.5"/></svg>`;
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="${color}" stroke="#fff" stroke-width="2"/></svg>`;
+    }
+    function rerenderAllFeatures() {
+      featureLayerGroup.clearLayers();
+      state.features.forEach(f => {
+        if (!f.visible) return;
+        if (f.type === 'workbox') {
+          const rect = L.rectangle([toDisplayLatLng(f.lat - f.heightDeg / 2, f.lon - f.widthDeg / 2), toDisplayLatLng(f.lat + f.heightDeg / 2, f.lon + f.widthDeg / 2)], { color: f.color || '#1e293b', weight: f.weight || 2, fillColor: f.fillColor || '#fff', fillOpacity: f.fillOpacity ?? 0.25 }).addTo(featureLayerGroup);
+          rect.on('click', pickHandler(f));
+          let lLat = f.lat, lLon = f.lon, cls = '-translate-x-1/2 -translate-y-1/2';
+          if (f.labelPos === 'right') { lLon = f.lon + f.widthDeg / 2; cls = 'translate-x-2 -translate-y-1/2'; }
+          else if (f.labelPos === 'top') { lLat = f.lat + f.heightDeg / 2; cls = '-translate-x-1/2 -translate-y-full -mt-1'; }
+          else if (f.labelPos === 'bottom') { lLat = f.lat - f.heightDeg / 2; cls = '-translate-x-1/2 mt-1'; }
+          L.marker(toDisplayLatLng(lLat, lLon), { icon: L.divIcon({ className: 'bg-transparent border-0', html: `<div class="whitespace-nowrap font-bold ${cls}" style="font-size:${f.fontSize || 20}px;font-family:${state.fontFamily};color:${f.color || '#0f172a'};text-shadow:0 0 4px #fff,0 0 4px #fff;">${esc(f.name)}</div>`, iconSize: [0, 0] }) }).addTo(featureLayerGroup).on('click', pickHandler(f));
+        } else if (f.type === 'point') {
+          const sz = f.size || 20;
+          const lbl = f.showLabel !== false ? `<div class="absolute left-0 -translate-x-1/2 whitespace-nowrap font-bold px-1" style="top:${sz / 2}px;font-size:12px;font-family:${state.fontFamily};color:#0f172a;text-shadow:0 0 3px #fff,0 0 3px #fff;">${esc(f.name)}</div>` : '';
+          L.marker(toDisplayLatLng(f.lat, f.lon), { icon: L.divIcon({ className: 'bg-transparent border-0', html: `<div class="absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2" style="width:${sz}px;height:${sz}px">${getPointIconSvg(f.iconType || 'star', f.color || '#dc2626', sz)}</div>${lbl}`, iconSize: [0, 0] }) }).addTo(featureLayerGroup).on('click', pickHandler(f));
+        } else if (f.type === 'polygon') L.polygon(f.points.map(p => toDisplayLatLng(p[0], p[1])), { color: f.color || '#dc2626', weight: f.weight || 2.5, fillColor: f.color || '#dc2626', fillOpacity: f.fillOpacity ?? 0.2 }).addTo(featureLayerGroup).on('click', pickHandler(f));
+        else if (f.type === 'polyline') L.polyline(f.points.map(p => toDisplayLatLng(p[0], p[1])), { color: f.color || '#2563eb', weight: f.weight || 3, dashArray: f.dashed ? '8,6' : null }).addTo(featureLayerGroup).on('click', pickHandler(f));
+        else if (f.type === 'text') L.marker(toDisplayLatLng(f.lat, f.lon), { icon: L.divIcon({ className: 'bg-transparent border-0', html: `<div class="whitespace-nowrap font-bold -translate-x-1/2 -translate-y-1/2" style="font-size:${f.fontSize || 14}px;font-family:${state.fontFamily};color:${f.color || '#0f172a'};text-shadow:0 0 3px #fff,0 0 3px #fff;">${esc(f.name)}</div>`, iconSize: [0, 0] }) }).addTo(featureLayerGroup).on('click', pickHandler(f));
+        else if (f.type === 'kml') f.geometries.forEach(g => {
+          if (g.kind === 'point') L.circleMarker(toDisplayLatLng(g.coords[0], g.coords[1]), { radius: 5, color: f.color, fillColor: f.color, fillOpacity: 0.9 }).addTo(featureLayerGroup);
+          else if (g.kind === 'line') L.polyline(g.coords.map(c => toDisplayLatLng(c[0], c[1])), { color: f.color, weight: f.weight || 2.5 }).addTo(featureLayerGroup);
+          else L.polygon(g.coords.map(c => toDisplayLatLng(c[0], c[1])), { color: f.color, weight: f.weight || 2.5, fillColor: f.color, fillOpacity: f.fillOpacity ?? 0.2 }).addTo(featureLayerGroup);
+        });
+      });
+    }
+    function handleMapClick(e) {
+      if (state.activeTool === 'pan') return;
+      const wgs = fromDisplayLatLng(e.latlng.lat, e.latlng.lng);
+      if (state.activeTool === 'workbox') {
+        const b = map.getBounds();
+        selectFeature(addFeature({ type: 'workbox', name: '目标区域', lat: wgs.lat, lon: wgs.lon, widthDeg: (b.getEast() - b.getWest()) * 0.14, heightDeg: (b.getNorth() - b.getSouth()) * 0.12, color: '#1e293b', fillColor: '#fff', fillOpacity: 0.25, weight: 2, fontSize: 20, labelPos: 'right' }).id);
+        setActiveTool('pan');
+      } else if (state.activeTool === 'point') {
+        selectFeature(addFeature({ type: 'point', name: '标记点', lat: wgs.lat, lon: wgs.lon, iconType: 'star', color: '#dc2626', size: 22, showLabel: true }).id);
+        setActiveTool('pan');
+      } else if (state.activeTool === 'text') {
+        selectFeature(addFeature({ type: 'text', name: '自定义注记', lat: wgs.lat, lon: wgs.lon, color: '#0f172a', fontSize: 15 }).id);
+        setActiveTool('pan');
+      } else { state.drawingPoints.push([wgs.lat, wgs.lon]); if (state.tempDrawLayer) map.removeLayer(state.tempDrawLayer); state.tempDrawLayer = L.polyline(state.drawingPoints.map(p => toDisplayLatLng(p[0], p[1])), { color: '#ef4444', weight: 2, dashArray: '5,5' }).addTo(map); }
+    }
+    function handleMapDblClick() {
+      if (state.activeTool !== 'polygon' && state.activeTool !== 'polyline') return;
+      const isPoly = state.activeTool === 'polygon', px = p => map.latLngToContainerPoint(toDisplayLatLng(p[0], p[1]));
+      const pts = state.drawingPoints.filter((p, i, arr) => !i || px(p).distanceTo(px(arr[i - 1])) > 4);
+      if (pts.length < (isPoly ? 3 : 2)) return;
+      const f = addFeature({ type: state.activeTool, name: isPoly ? '范围线' : '路线', points: pts, color: isPoly ? '#dc2626' : '#2563eb', weight: 2.5, fillOpacity: 0.2, dashed: false });
+      cancelDrawing(); selectFeature(f.id); setActiveTool('pan');
+    }
+    function cancelDrawing() { state.drawingPoints = []; if (state.tempDrawLayer) { map.removeLayer(state.tempDrawLayer); state.tempDrawLayer = null; } }
+    function setActiveTool(t) {
+      cancelDrawing(); state.activeTool = t;
+      document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+      document.getElementById('leaflet-map').classList.toggle('cursor-crosshair-map', t !== 'pan');
+      const tips = { pan: '', workbox: '点击地图放置范围框', point: '点击地图放置点标记', polygon: '连续点击绘多边形，双击结束', polyline: '连续点击绘路线，双击结束', text: '点击地图添加文字' };
+      document.getElementById('draw-hint-banner').classList.toggle('hidden', t === 'pan');
+      document.getElementById('tool-tip').classList.toggle('hidden', t === 'pan');
+      if (t !== 'pan') { document.getElementById('draw-hint-text').textContent = tips[t]; document.getElementById('tool-tip').textContent = tips[t]; }
+    }
+    function renderFeatureList() {
+      document.getElementById('feature-count').textContent = state.features.length;
+      const list = document.getElementById('feature-list'), kml = document.getElementById('kml-list');
+      list.innerHTML = ''; kml.innerHTML = '';
+      if (!state.features.length) list.innerHTML = '<div class="text-slate-400 text-center py-3">暂无要素，请点击上方工具添加</div>';
+      const tn = { workbox: '范围框', point: '点', polygon: '范围', polyline: '路线', text: '文字', kml: 'KML' };
+      state.features.forEach(f => {
+        const row = document.createElement('div');
+        row.className = `flex items-center justify-between px-2 py-1.5 rounded border text-xs cursor-pointer ${state.selectedFeatureId === f.id ? 'bg-blue-50 border-blue-400' : 'bg-white border-slate-200 hover:bg-slate-50'}`;
+        row.innerHTML = `<div class="flex items-center gap-1.5 min-w-0 flex-1"><span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${f.color || '#1e293b'}"></span><span class="text-[10px] px-1 bg-slate-100 text-slate-600 rounded">${tn[f.type]}</span><span class="truncate font-medium">${esc(f.name)}</span></div><div class="flex items-center gap-1"><button class="f-vis p-1 text-slate-400 hover:text-blue-600"><i class="fa-solid ${f.visible ? 'fa-eye' : 'fa-eye-slash'}"></i></button><button class="f-del p-1 text-slate-400 hover:text-red-600"><i class="fa-solid fa-trash"></i></button></div>`;
+        row.addEventListener('click', () => selectFeature(f.id));
+        row.querySelector('.f-vis').addEventListener('click', e => { e.stopPropagation(); f.visible = !f.visible; rerenderAllFeatures(); renderFeatureList(); renderCartoOverlay(); });
+        row.querySelector('.f-del').addEventListener('click', e => { e.stopPropagation(); state.features = state.features.filter(x => x.id !== f.id); if (state.selectedFeatureId === f.id) { state.selectedFeatureId = null; document.getElementById('feature-editor').classList.add('hidden'); } rerenderAllFeatures(); renderFeatureList(); renderCartoOverlay(); });
+        list.appendChild(row);
+      });
+    }
+    function selectFeature(id) {
+      state.selectedFeatureId = id; const f = state.features.find(x => x.id === id); if (!f) return;
+      renderFeatureList();
+      const ed = document.getElementById('feature-editor'), body = document.getElementById('feature-editor-body');
+      ed.classList.remove('hidden');
+      let html = `<div><label class="text-[11px] text-slate-600 block mb-0.5">名称 / 标注文字</label><input id="ed-name" type="text" value="${esc(f.name)}" class="w-full border border-slate-300 rounded px-2 py-1 bg-white text-xs" /></div><div class="grid grid-cols-2 gap-2"><div><label class="text-[11px] text-slate-600 block mb-0.5">主颜色</label><input id="ed-color" type="color" value="${f.color || '#1e293b'}" class="w-full h-7 rounded border border-slate-300" /></div>`;
+      if (f.type === 'workbox') {
+        html += `<div><label class="text-[11px] text-slate-600 block mb-0.5">文字位置</label><select id="ed-lpos" class="w-full border border-slate-300 rounded px-1.5 py-1 bg-white"><option value="right" ${f.labelPos==='right'?'selected':''}>右侧</option><option value="top" ${f.labelPos==='top'?'selected':''}>上方</option><option value="bottom" ${f.labelPos==='bottom'?'selected':''}>下方</option><option value="center" ${f.labelPos==='center'?'selected':''}>居中</option></select></div></div><div class="grid grid-cols-2 gap-2"><div><label class="text-[11px] text-slate-600 block mb-0.5">字号 (${f.fontSize}px)</label><input id="ed-fsize" type="range" min="12" max="32" value="${f.fontSize}" class="w-full accent-blue-600" /></div><div><label class="text-[11px] text-slate-600 block mb-0.5">方框缩放</label><input id="ed-boxscale" type="range" min="0.002" max="0.5" step="0.002" value="${f.widthDeg}" class="w-full accent-blue-600" /></div></div>`;
+      } else if (f.type === 'point') {
+        html += `<div><label class="text-[11px] text-slate-600 block mb-0.5">图标样式</label><select id="ed-icon" class="w-full border border-slate-300 rounded px-1.5 py-1 bg-white"><option value="star" ${f.iconType==='star'?'selected':''}>五角星</option><option value="circle" ${f.iconType==='circle'?'selected':''}>圆点</option><option value="target" ${f.iconType==='target'?'selected':''}>靶心</option><option value="triangle" ${f.iconType==='triangle'?'selected':''}>三角点</option></select></div></div>`;
+      } else if (f.type === 'text') {
+        html += `<div><label class="text-[11px] text-slate-600 block mb-0.5">字号 (${f.fontSize}px)</label><input id="ed-fsize" type="range" min="11" max="32" value="${f.fontSize}" class="w-full accent-blue-600" /></div></div>`;
+      } else {
+        html += `<div><label class="text-[11px] text-slate-600 block mb-0.5">线宽 (${f.weight || 2.5}px)</label><input id="ed-weight" type="range" min="1" max="6" step="0.5" value="${f.weight || 2.5}" class="w-full accent-blue-600" /></div></div>`;
+      }
+      body.innerHTML = html;
+      const sync = () => { rerenderAllFeatures(); renderFeatureList(); renderCartoOverlay(); };
+      document.getElementById('ed-name').addEventListener('input', e => { f.name = e.target.value; sync(); });
+      document.getElementById('ed-color').addEventListener('input', e => { f.color = e.target.value; sync(); });
+      if (document.getElementById('ed-lpos')) document.getElementById('ed-lpos').addEventListener('change', e => { f.labelPos = e.target.value; sync(); });
+      if (document.getElementById('ed-fsize')) document.getElementById('ed-fsize').addEventListener('input', e => { f.fontSize = Number(e.target.value); sync(); });
+      if (document.getElementById('ed-boxscale')) document.getElementById('ed-boxscale').addEventListener('input', e => { const r = f.heightDeg / f.widthDeg; f.widthDeg = Number(e.target.value); f.heightDeg = f.widthDeg * r; sync(); });
+      if (document.getElementById('ed-icon')) document.getElementById('ed-icon').addEventListener('change', e => { f.iconType = e.target.value; sync(); });
+      if (document.getElementById('ed-weight')) document.getElementById('ed-weight').addEventListener('input', e => { f.weight = Number(e.target.value); sync(); });
+    }
+    function handleFileImport(file) {
+      const r = new FileReader();
+      r.onload = e => {
+        try {
+          if (file.name.toLowerCase().endsWith('.kml')) parseKML(e.target.result, file.name);
+          else parseGeoJSON(e.target.result, file.name);
+        } catch { showToast('文件解析失败', 'error'); }
+      };
+      r.readAsText(file);
+    }
+    function parseKML(xml, fname) {
+      const doc = new DOMParser().parseFromString(xml, 'text/xml'), geoms = [], all = [];
+      const pc = s => s.trim().split(/\s+/).map(p => { const a = p.split(',').map(Number); if (a.length >= 2 && !isNaN(a[0]) && !isNaN(a[1])) { all.push([a[1], a[0]]); return [a[1], a[0]]; } return null; }).filter(Boolean);
+      doc.querySelectorAll('Polygon').forEach(p => { const c = p.querySelector('coordinates'); if (c) geoms.push({ kind: 'polygon', coords: pc(c.textContent) }); });
+      doc.querySelectorAll('LineString').forEach(l => { const c = l.querySelector('coordinates'); if (c) geoms.push({ kind: 'line', coords: pc(c.textContent) }); });
+      doc.querySelectorAll('Point').forEach(pt => { const c = pt.querySelector('coordinates'); if (c) { const a = pc(c.textContent); if (a.length) geoms.push({ kind: 'point', coords: a[0] }); } });
+      if (!geoms.length) return showToast('未找到有效要素', 'warn');
+      addFeature({ type: 'kml', name: fname.replace(/\.(kml|geojson|json)$/i, ''), geometries: geoms, color: '#dc2626', weight: 2.5, fillOpacity: 0.2 });
+      map.fitBounds(L.latLngBounds(all.map(p => toDisplayLatLng(p[0], p[1]))).pad(1.1));
+      showToast(`导入 KML 成功 (${geoms.length} 要素)`, 'success');
+    }
+    function parseGeoJSON(txt, fname) {
+      const gj = JSON.parse(txt), geoms = [], all = [], ll = c => [c[1], c[0]];
+      const add = (k, c) => { geoms.push({ kind: k, coords: c }); (k === 'point' ? [c] : c).forEach(p => all.push(p)); };
+      const ex = g => { if (!g) return; const { type, coordinates: c } = g; if (type === 'Point') add('point', ll(c)); else if (type === 'LineString') add('line', c.map(ll)); else if (type === 'Polygon') add('polygon', c[0].map(ll)); else if (type === 'MultiPolygon') c.forEach(p => add('polygon', p[0].map(ll))); };
+      if (gj.type === 'FeatureCollection') gj.features.forEach(f => ex(f.geometry)); else if (gj.type === 'Feature') ex(gj.geometry); else ex(gj);
+      if (!geoms.length) return showToast('未找到有效要素', 'warn');
+      addFeature({ type: 'kml', name: fname.replace(/\.(kml|geojson|json)$/i, ''), geometries: geoms, color: '#dc2626', weight: 2.5, fillOpacity: 0.2 });
+      map.fitBounds(L.latLngBounds(all.map(p => toDisplayLatLng(p[0], p[1]))).pad(1.1));
+    }
+
+    function drawPointIcon(ctx, type, color, size, x, y) {
+      ctx.save(); ctx.translate(x - size / 2, y - size / 2); ctx.scale(size / 24, size / 24);
+      ctx.fillStyle = color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+      const poly = pts => { ctx.beginPath(); pts.forEach(([a, b], i) => i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+      const cir = r => { ctx.beginPath(); ctx.arc(12, 12, r, 0, Math.PI * 2); };
+      if (type === 'star') poly([[12,2],[15,9],[22,9.5],[16.5,14],[18.2,21],[12,17.2],[5.8,21],[7.5,14],[2,9.5],[9,9]]);
+      else if (type === 'triangle') poly([[12,3],[22,20],[2,20]]);
+      else if (type === 'target') { cir(9); ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke(); cir(4); ctx.fill(); }
+      else { cir(7); ctx.lineWidth = 2; ctx.fill(); ctx.stroke(); }
+      ctx.restore();
+    }
+
+    async function exportHighResImage() {
+      const warn = document.getElementById('export-cors-warn'), prog = document.getElementById('export-progress');
+      if (!isExportable()) { warn.classList.remove('hidden'); return; }
+      warn.classList.add('hidden'); prog.classList.remove('hidden');
+      try {
+        const scale = Number(document.getElementById('export-scale').value);
+        const fmt = document.getElementById('export-format').value;
+        const fname = (document.getElementById('export-filename').value || '区域交通位置图').trim();
+        const sheet = document.getElementById('map-sheet'), frame = document.getElementById('frame-container'), mapEl = document.getElementById('leaflet-map');
+        const sr = sheet.getBoundingClientRect(), fr = frame.getBoundingClientRect(), mr = mapEl.getBoundingClientRect();
+        const W = Math.round(sr.width), H = Math.round(sr.height);
+        const mapOffX = mr.left - sr.left, mapOffY = mr.top - sr.top;
+
+        const canvas = document.createElement('canvas'); canvas.width = W * scale; canvas.height = H * scale;
+        const ctx = canvas.getContext('2d'); ctx.scale(scale, scale); ctx.lineJoin = 'round';
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+
+        ctx.save(); ctx.beginPath(); ctx.rect(mapOffX, mapOffY, mr.width, mr.height); ctx.clip();
+        ctx.filter = `brightness(${state.filter.bright}%) contrast(${state.filter.contrast}%) saturate(${state.filter.sat}%)`;
+        mapEl.querySelectorAll('.leaflet-layer').forEach(layerEl => {
+          const op = parseFloat(layerEl.style.opacity || '1');
+          ctx.globalAlpha = isNaN(op) ? 1 : op;
+          layerEl.querySelectorAll('.leaflet-tile-loaded').forEach(tileEl => {
+            const r = tileEl.getBoundingClientRect();
+            try { ctx.drawImage(tileEl, r.left - sr.left, r.top - sr.top, r.width, r.height); } catch {}
+          });
+        });
+        ctx.globalAlpha = 1; ctx.filter = 'none';
+
+        // 矢量要素合成
+        state.features.filter(f => f.visible).forEach(f => {
+          if (f.type === 'workbox') {
+            const p1 = map.latLngToContainerPoint(toDisplayLatLng(f.lat + f.heightDeg / 2, f.lon - f.widthDeg / 2));
+            const p2 = map.latLngToContainerPoint(toDisplayLatLng(f.lat - f.heightDeg / 2, f.lon + f.widthDeg / 2));
+            const rx = mapOffX + p1.x, ry = mapOffY + p1.y, rw = p2.x - p1.x, rh = p2.y - p1.y;
+            ctx.fillStyle = f.fillColor || '#fff'; ctx.globalAlpha = f.fillOpacity ?? 0.25; ctx.fillRect(rx, ry, rw, rh);
+            ctx.globalAlpha = 1; ctx.strokeStyle = f.color || '#1e293b'; ctx.lineWidth = f.weight || 2; ctx.strokeRect(rx, ry, rw, rh);
+            ctx.font = `bold ${f.fontSize || 20}px ${state.fontFamily}`; ctx.textBaseline = 'middle';
+            let tx = rx + rw + 8, ty = ry + rh / 2; ctx.textAlign = 'left';
+            if (f.labelPos === 'top') { tx = rx + rw / 2; ty = ry - 12; ctx.textAlign = 'center'; }
+            else if (f.labelPos === 'bottom') { tx = rx + rw / 2; ty = ry + rh + 14; ctx.textAlign = 'center'; }
+            else if (f.labelPos === 'center') { tx = rx + rw / 2; ty = ry + rh / 2; ctx.textAlign = 'center'; }
+            ctx.lineWidth = 4; ctx.strokeStyle = '#fff'; ctx.strokeText(f.name, tx, ty);
+            ctx.fillStyle = f.color || '#0f172a'; ctx.fillText(f.name, tx, ty);
+          } else if (f.type === 'polygon' || f.type === 'polyline') {
+            ctx.beginPath();
+            f.points.forEach((pt, idx) => { const cp = map.latLngToContainerPoint(toDisplayLatLng(pt[0], pt[1])); idx ? ctx.lineTo(mapOffX + cp.x, mapOffY + cp.y) : ctx.moveTo(mapOffX + cp.x, mapOffY + cp.y); });
+            if (f.type === 'polygon') { ctx.closePath(); ctx.fillStyle = f.color; ctx.globalAlpha = f.fillOpacity ?? 0.2; ctx.fill(); ctx.globalAlpha = 1; }
+            ctx.strokeStyle = f.color; ctx.lineWidth = f.weight || 2.5;
+            ctx.setLineDash(f.dashed ? [8, 6] : []); ctx.stroke(); ctx.setLineDash([]);
+          } else if (f.type === 'point') {
+            const cp = map.latLngToContainerPoint(toDisplayLatLng(f.lat, f.lon)), px = mapOffX + cp.x, py = mapOffY + cp.y, sz = f.size || 20;
+            drawPointIcon(ctx, f.iconType || 'star', f.color || '#dc2626', sz, px, py);
+            if (f.showLabel !== false) { ctx.font = `bold 12px ${state.fontFamily}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.strokeText(f.name, px, py + sz / 2 + 2); ctx.fillStyle = '#0f172a'; ctx.fillText(f.name, px, py + sz / 2 + 2); }
+          } else if (f.type === 'text') {
+            const cp = map.latLngToContainerPoint(toDisplayLatLng(f.lat, f.lon));
+            ctx.font = `bold ${f.fontSize || 15}px ${state.fontFamily}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.strokeText(f.name, mapOffX + cp.x, mapOffY + cp.y);
+            ctx.fillStyle = f.color || '#0f172a'; ctx.fillText(f.name, mapOffX + cp.x, mapOffY + cp.y);
+          } else if (f.type === 'kml') {
+            f.geometries.forEach(g => {
+              if (g.kind === 'point') { const cp = map.latLngToContainerPoint(toDisplayLatLng(g.coords[0], g.coords[1])); ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(mapOffX + cp.x, mapOffY + cp.y, 5, 0, Math.PI * 2); ctx.fill(); }
+              else {
+                ctx.beginPath(); g.coords.forEach((c, i) => { const cp = map.latLngToContainerPoint(toDisplayLatLng(c[0], c[1])); i ? ctx.lineTo(mapOffX + cp.x, mapOffY + cp.y) : ctx.moveTo(mapOffX + cp.x, mapOffY + cp.y); });
+                if (g.kind === 'polygon') { ctx.closePath(); ctx.fillStyle = f.color; ctx.globalAlpha = f.fillOpacity ?? 0.2; ctx.fill(); ctx.globalAlpha = 1; }
+                ctx.strokeStyle = f.color; ctx.lineWidth = f.weight || 2.5; ctx.stroke();
+              }
+            });
+          }
+        });
+        ctx.restore();
+
+        const svgClone = document.getElementById('carto-svg').cloneNode(true);
+        svgClone.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); svgClone.setAttribute('width', fr.width); svgClone.setAttribute('height', fr.height);
+        const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svgClone)], { type: 'image/svg+xml;charset=utf-8' }));
+        await new Promise((res, rej) => { const im = new Image(); im.onload = () => { ctx.drawImage(im, fr.left - sr.left, fr.top - sr.top, fr.width, fr.height); URL.revokeObjectURL(svgUrl); res(); }; im.onerror = rej; im.src = svgUrl; });
+        if (state.titleOn) {
+          const te = document.getElementById(state.titlePos === 'top' ? 'sheet-title-top' : 'sheet-title-bottom'), tr = te.getBoundingClientRect();
+          ctx.font = `bold ${state.titleSize}px ${state.fontFamily}`; ctx.fillStyle = '#0f172a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(state.titleText, W / 2, tr.top - sr.top + tr.height / 2);
+        }
+        const a = document.createElement('a'); a.href = canvas.toDataURL(fmt === 'png' ? 'image/png' : 'image/jpeg', 0.95); a.download = `${fname}.${fmt === 'png' ? 'png' : 'jpg'}`; a.click();
+        showToast('导出成功！', 'success'); document.getElementById('modal-backdrop').classList.add('hidden');
+      } catch { warn.classList.remove('hidden'); showToast('存在跨域限制，请使用打印/PDF或开启同源代理', 'warn'); }
+      finally { prog.classList.add('hidden'); }
+    }
+
+    function updateSpacingOptions() {
+      const sel = document.getElementById('grid-spacing');
+      sel.innerHTML = state.crs === 'lonlat'
+        ? `<option value="auto">自动适配 (推荐)</option><option value="${1/60}">1′</option><option value="${5/60}">5′</option><option value="${10/60}">10′</option><option value="${30/60}">30′</option><option value="1">1°</option>`
+        : `<option value="auto">自动适配 (推荐)</option><option value="1000">1 km</option><option value="5000">5 km</option><option value="10000">10 km</option><option value="50000">50 km</option>`;
+      state.gridSpacing = 'auto';
+    }
+
+    function initUI() {
+      initSources();
+      document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active');
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden')); document.getElementById(btn.dataset.tab).classList.remove('hidden');
+      }));
+      let open = true;
+      document.getElementById('panel-toggle-btn').addEventListener('click', () => {
+        open = !open; const p = document.getElementById('left-panel'), b = document.getElementById('panel-toggle-btn');
+        p.style.width = open ? '350px' : '0px'; p.style.overflow = open ? 'visible' : 'hidden'; p.style.borderRightWidth = open ? '1px' : '0px';
+        b.style.left = open ? '350px' : '0px'; b.innerHTML = open ? '<i class="fa-solid fa-chevron-left text-[10px]"></i>' : '<i class="fa-solid fa-chevron-right text-[10px]"></i>';
+        setTimeout(updateSheetLayout, 220);
+      });
+      document.getElementById('quick-basemap').addEventListener('change', e => setBaseLayer(e.target.value));
+      document.getElementById('aspect-preset').addEventListener('change', e => {
+        state.aspect = e.target.value;
+        document.getElementById('custom-size-inputs').classList.toggle('hidden', state.aspect !== 'custom');
+        document.getElementById('custom-size-inputs').classList.toggle('flex', state.aspect === 'custom');
+        updateSheetLayout();
+      });
+      document.getElementById('custom-w').addEventListener('change', e => { state.customW = +e.target.value; updateSheetLayout(); });
+      document.getElementById('custom-h').addEventListener('change', e => { state.customH = +e.target.value; updateSheetLayout(); });
+      document.getElementById('btn-pure-preview').addEventListener('click', () => { document.body.classList.add('pure-preview'); setTimeout(updateSheetLayout, 100); });
+      document.getElementById('exit-preview-btn').addEventListener('click', () => { document.body.classList.remove('pure-preview'); setTimeout(updateSheetLayout, 100); });
+      document.getElementById('btn-print-pdf').addEventListener('click', () => window.print());
+      document.getElementById('btn-export-open').addEventListener('click', () => { document.getElementById('export-cors-warn').classList.toggle('hidden', isExportable()); document.getElementById('modal-backdrop').classList.remove('hidden'); });
+      document.getElementById('modal-close').addEventListener('click', () => document.getElementById('modal-backdrop').classList.add('hidden'));
+      document.getElementById('btn-export-cancel').addEventListener('click', () => document.getElementById('modal-backdrop').classList.add('hidden'));
+      document.getElementById('btn-export-confirm').addEventListener('click', exportHighResImage);
+      document.getElementById('btn-export-print-fallback').addEventListener('click', () => { document.getElementById('modal-backdrop').classList.add('hidden'); setTimeout(() => window.print(), 100); });
+      document.getElementById('btn-export-pure-fallback').addEventListener('click', () => { document.getElementById('modal-backdrop').classList.add('hidden'); document.body.classList.add('pure-preview'); setTimeout(updateSheetLayout, 100); });
+      window.addEventListener('keydown', e => { if (e.key === 'Escape') { if (document.body.classList.contains('pure-preview')) { document.body.classList.remove('pure-preview'); setTimeout(updateSheetLayout, 100); } else if (state.activeTool !== 'pan') setActiveTool('pan'); } });
+      const doSearch = async () => {
+        const q = document.getElementById('search-input').value.trim(); if (!q) return;
+        const st = document.getElementById('search-status'), rb = document.getElementById('search-results');
+        st.textContent = '检索中...'; st.classList.remove('hidden'); rb.classList.add('hidden');
+        try {
+          const d = await (await fetch(`https://nominatim.openstreetmap.org/search?format=json&accept-language=zh-CN&limit=6&q=${encodeURIComponent(q)}`)).json();
+          if (!d.length) { st.textContent = '未找到匹配地点'; return; }
+          st.classList.add('hidden'); rb.innerHTML = '';
+          d.forEach(it => {
+            const div = document.createElement('div'); div.className = 'p-2 hover:bg-blue-50 cursor-pointer flex items-center justify-between gap-2';
+            div.innerHTML = `<div class="truncate text-slate-700">${esc(it.display_name)}</div><button class="add-pt shrink-0 text-[10px] px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded">+标记</button>`;
+            div.addEventListener('click', () => map.setView(toDisplayLatLng(+it.lat, +it.lon), 11));
+            div.querySelector('.add-pt').addEventListener('click', e => { e.stopPropagation(); map.setView(toDisplayLatLng(+it.lat, +it.lon), 11); addFeature({ type: 'point', name: it.display_name.split(',')[0], lat: +it.lat, lon: +it.lon, iconType: 'star', color: '#dc2626', size: 22 }); });
+            rb.appendChild(div);
+          });
+          rb.classList.remove('hidden');
+        } catch { st.textContent = '请求失败，请检查网络'; }
+      };
+      document.getElementById('btn-search').addEventListener('click', doSearch);
+      document.getElementById('search-input').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+      document.getElementById('loc-mode-ll').addEventListener('click', () => { document.getElementById('loc-panel-ll').classList.remove('hidden'); document.getElementById('loc-panel-proj').classList.add('hidden'); });
+      document.getElementById('loc-mode-proj').addEventListener('click', () => { document.getElementById('loc-panel-proj').classList.remove('hidden'); document.getElementById('loc-panel-ll').classList.add('hidden'); });
+      document.querySelectorAll('input[name="ll-fmt"]').forEach(r => r.addEventListener('change', e => { const dd = e.target.value === 'dd'; document.getElementById('ll-dd-box').classList.toggle('hidden', !dd); document.getElementById('ll-dms-box').classList.toggle('hidden', dd); }));
+      const getLL = () => document.querySelector('input[name="ll-fmt"]:checked').value === 'dd'
+        ? { lon: +document.getElementById('in-lon').value, lat: +document.getElementById('in-lat').value }
+        : { lon: +document.getElementById('in-lon-d').value + +document.getElementById('in-lon-m').value / 60 + +document.getElementById('in-lon-s').value / 3600, lat: +document.getElementById('in-lat-d').value + +document.getElementById('in-lat-m').value / 60 + +document.getElementById('in-lat-s').value / 3600 };
+      document.getElementById('btn-go-ll').addEventListener('click', () => { const p = getLL(); map.setView(toDisplayLatLng(p.lat, p.lon), Math.max(map.getZoom(), 11)); });
+      document.getElementById('btn-go-ll-box').addEventListener('click', () => { const p = getLL(); map.setView(toDisplayLatLng(p.lat, p.lon), 11); addFeature({ type: 'workbox', name: '目标区域', lat: p.lat, lon: p.lon, widthDeg: 0.08, heightDeg: 0.05, color: '#1e293b', fillColor: '#fff', fillOpacity: 0.25, weight: 2, fontSize: 20, labelPos: 'right' }); });
+      document.getElementById('btn-go-proj').addEventListener('click', () => {
+        const type = document.getElementById('in-proj-type').value, cm = +document.getElementById('in-proj-cm').value, x = +document.getElementById('in-proj-x').value, y = +document.getElementById('in-proj-y').value;
+        const ll = type === 'utm' ? GeoMath.utmToLonLat(x, y, cm > 60 ? Math.floor((cm + 180) / 6) + 1 : cm, false) : GeoMath.gkToLonLat(x, y, type === 'gk3' ? 3 : 6, cm);
+        map.setView(toDisplayLatLng(ll.lat, ll.lon), 11);
+      });
+      document.getElementById('zoom-input').addEventListener('change', e => map.setZoom(+e.target.value));
+      document.getElementById('btn-reset-view').addEventListener('click', () => map.setView(toDisplayLatLng(34.00, 104.65), 10));
+      const dz = document.getElementById('kml-dropzone'), fi = document.getElementById('kml-file-input');
+      dz.addEventListener('click', () => fi.click()); fi.addEventListener('change', e => { if (e.target.files[0]) handleFileImport(e.target.files[0]); fi.value = ''; });
+      document.getElementById('crs-select').addEventListener('change', e => { state.crs = e.target.value; document.getElementById('crs-opt-lonlat').classList.toggle('hidden', state.crs !== 'lonlat'); document.getElementById('crs-opt-gk').classList.toggle('hidden', state.crs !== 'gk'); document.getElementById('crs-opt-utm').classList.toggle('hidden', state.crs !== 'utm'); updateSpacingOptions(); renderCartoOverlay(); });
+      document.getElementById('ll-display-fmt').addEventListener('change', e => { state.llFormat = e.target.value; renderCartoOverlay(); });
+      document.getElementById('gk-band').addEventListener('change', e => { state.gkBand = +e.target.value; renderCartoOverlay(); });
+      document.getElementById('gk-unit').addEventListener('change', e => { state.gkUnit = e.target.value; renderCartoOverlay(); });
+      document.getElementById('gk-auto-cm').addEventListener('change', e => { state.gkAutoCM = e.target.checked; document.getElementById('gk-manual-cm').disabled = state.gkAutoCM; renderCartoOverlay(); });
+      document.getElementById('gk-manual-cm').addEventListener('change', e => { state.gkManualCM = +e.target.value; renderCartoOverlay(); });
+      document.getElementById('gk-with-zone').addEventListener('change', e => { state.gkWithZone = e.target.checked; renderCartoOverlay(); });
+      document.getElementById('grid-mode').addEventListener('change', e => { state.gridMode = e.target.value; renderCartoOverlay(); });
+      document.getElementById('grid-spacing').addEventListener('change', e => { state.gridSpacing = e.target.value; renderCartoOverlay(); });
+      document.getElementById('grid-color').addEventListener('input', e => { state.gridColor = e.target.value; renderCartoOverlay(); });
+      document.getElementById('grid-opacity').addEventListener('input', e => { state.gridOpacity = +e.target.value; document.getElementById('grid-opacity-val').textContent = state.gridOpacity; renderCartoOverlay(); });
+      document.getElementById('neatline-pad').addEventListener('input', e => { state.neatlinePad = +e.target.value; document.getElementById('neatline-pad-val').textContent = state.neatlinePad; updateSheetLayout(); });
+      document.getElementById('coord-fontsize').addEventListener('input', e => { state.coordFontSize = +e.target.value; document.getElementById('coord-fontsize-val').textContent = state.coordFontSize; renderCartoOverlay(); });
+      document.getElementById('map-font-family').addEventListener('change', e => { state.fontFamily = e.target.value; updateSheetLayout(); rerenderAllFeatures(); renderCartoOverlay(); });
+      document.getElementById('gcj-correction-toggle').addEventListener('change', e => { state.gcjCorrection = e.target.checked; syncLayerStack(); });
+      ['bright', 'contrast', 'sat'].forEach(k => document.getElementById(`f-${k}`).addEventListener('input', e => { state.filter[k] = +e.target.value; document.getElementById(`f-${k}-val`).textContent = `${state.filter[k]}%`; applyMapFilters(); }));
+      document.getElementById('btn-fade-map').addEventListener('click', () => { state.filter = { bright: 112, contrast: 88, sat: 45 }; ['bright', 'contrast', 'sat'].forEach(k => { document.getElementById(`f-${k}`).value = state.filter[k]; document.getElementById(`f-${k}-val`).textContent = `${state.filter[k]}%`; }); applyMapFilters(); });
+      document.getElementById('btn-reset-filter').addEventListener('click', () => { state.filter = { bright: 100, contrast: 100, sat: 100 }; ['bright', 'contrast', 'sat'].forEach(k => { document.getElementById(`f-${k}`).value = 100; document.getElementById(`f-${k}-val`).textContent = '100%'; }); applyMapFilters(); });
+      document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => setActiveTool(b.dataset.tool)));
+      document.getElementById('btn-cancel-draw').addEventListener('click', () => setActiveTool('pan'));
+      document.getElementById('btn-close-editor').addEventListener('click', () => { state.selectedFeatureId = null; document.getElementById('feature-editor').classList.add('hidden'); renderFeatureList(); });
+      document.getElementById('btn-clear-features').addEventListener('click', () => { state.features = []; state.selectedFeatureId = null; document.getElementById('feature-editor').classList.add('hidden'); rerenderAllFeatures(); renderFeatureList(); renderCartoOverlay(); });
+      document.getElementById('el-title-on').addEventListener('change', e => { state.titleOn = e.target.checked; updateSheetLayout(); });
+      document.getElementById('el-title-pos').addEventListener('change', e => { state.titlePos = e.target.value; updateSheetLayout(); });
+      document.getElementById('el-title-text').addEventListener('input', e => { state.titleText = e.target.value; updateSheetLayout(); });
+      document.getElementById('el-title-size').addEventListener('input', e => { state.titleSize = +e.target.value; document.getElementById('el-title-size-val').textContent = state.titleSize; updateSheetLayout(); });
+      document.getElementById('el-north-on').addEventListener('change', e => { state.northOn = e.target.checked; renderCartoOverlay(); });
+      document.getElementById('el-north-pos').addEventListener('change', e => { state.northPos = e.target.value; renderCartoOverlay(); });
+      document.getElementById('el-north-style').addEventListener('change', e => { state.northStyle = e.target.value; renderCartoOverlay(); });
+      document.getElementById('el-north-size').addEventListener('input', e => { state.northSize = +e.target.value; renderCartoOverlay(); });
+      document.getElementById('el-scale-on').addEventListener('change', e => { state.scaleOn = e.target.checked; renderCartoOverlay(); });
+      document.getElementById('el-scale-pos').addEventListener('change', e => { state.scalePos = e.target.value; renderCartoOverlay(); });
+      document.getElementById('el-scale-style').addEventListener('change', e => { state.scaleStyle = e.target.value; renderCartoOverlay(); });
+      document.getElementById('el-scale-ratio').addEventListener('change', e => { state.scaleRatio = e.target.checked; renderCartoOverlay(); });
+      document.getElementById('el-print-width').addEventListener('input', e => { if (+e.target.value >= 50) { state.printWidthMm = +e.target.value; renderCartoOverlay(); } });
+      document.getElementById('el-attr-on').addEventListener('change', e => { state.attrOn = e.target.checked; renderCartoOverlay(); });
+      document.getElementById('el-legend-on').addEventListener('change', e => { state.legendOn = e.target.checked; renderCartoOverlay(); });
+      document.getElementById('el-legend-pos').addEventListener('change', e => { state.legendPos = e.target.value; renderCartoOverlay(); });
+      window.addEventListener('resize', updateSheetLayout);
+    }
+
+    window.onload = () => { initUI(); initMap(); };
+  </script>
+</body>
+</html>
